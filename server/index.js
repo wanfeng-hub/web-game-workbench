@@ -343,24 +343,36 @@ function startServer(options = {}) {
     const { spawn } = require('child_process');
     const entry = path.join(__dirname, 'index.js');
     const root = path.join(__dirname, '..');
+    const startedAtHandoff = Date.now();
+    const trySpawn = (attempt) => {
+      const child = spawn(process.execPath, [entry], { cwd: root, env: process.env, stdio: 'inherit' });
+      activeChild = child;
+      const bornAt = Date.now();
+      let gone = false;
+      const onGone = (why) => {
+        if (gone) return;
+        gone = true;
+        const lived = Date.now() - bornAt;
+        // 子进程刚起就退出（多半是旧端口尚未释放）：在同一容器内重试若干次，
+        // 避免退出 PID 1 触发 K8s 重建容器（会清空可写层 data/）
+        if (lived < 3000 && Date.now() - startedAtHandoff < 20000 && attempt < 15) {
+          console.error(`[web-game-workbench] 热重启子进程未就绪（${why}），600ms 后第 ${attempt + 2} 次尝试`);
+          setTimeout(() => trySpawn(attempt + 1), 600);
+          return;
+        }
+        console.error(`[web-game-workbench] 热重启子进程退出（${why}，存活 ${lived}ms），交由容器重启兜底`);
+        process.exit(1);
+      };
+      child.on('error', (e) => onGone('spawn error: ' + (e && e.message)));
+      child.on('exit', (code, signal) => onGone(`code=${code}, signal=${signal}`));
+      // 父进程保持存活（持有事件循环但不监听端口）
+      if (!restartInPlace.keepAlive) restartInPlace.keepAlive = setInterval(() => {}, 1 << 30);
+    };
     Promise.resolve()
       .then(() => infoRef.close())
       .catch(() => {})
-      .then(() => new Promise((r) => setTimeout(r, 500)))
-      .then(() => {
-        const child = spawn(process.execPath, [entry], { cwd: root, env: process.env, stdio: 'inherit' });
-        activeChild = child;
-        child.on('error', (e) => {
-          console.error('[web-game-workbench] 热重启子进程启动失败：', e && e.message);
-          process.exit(1);
-        });
-        child.on('exit', (code, signal) => {
-          console.error(`[web-game-workbench] 热重启子进程退出（code=${code}, signal=${signal}），交由容器重启兜底`);
-          process.exit(code || 1);
-        });
-        // 父进程保持存活（持有事件循环但不监听端口）
-        setInterval(() => {}, 1 << 30);
-      });
+      .then(() => new Promise((r) => setTimeout(r, 300)))
+      .then(() => trySpawn(0));
   }
 
   function forwardSignal(sig) {
@@ -386,8 +398,9 @@ function startServer(options = {}) {
       if (io) io.emit('server-restarting', { reason: '新版本服务端代码已就绪，服务正在自动重启' });
     },
     onRestart() {
-      if (options.autoUpdate) restartInPlace();
-      else process.exit(0);
+      // 仅 autoUpdate 开启时 updater 才会回调这里；主入口 startServer() 不传 options，
+      // 因此不能依赖 options.autoUpdate 判断，否则会误走 process.exit(0)。
+      restartInPlace();
     },
     onUpdated(r) {
       if (io) io.emit('version-updated', { version: r.version });
@@ -510,6 +523,14 @@ function startServer(options = {}) {
               io.close(finish);
             } catch (e) {
               finish();
+            }
+            // 断开所有挂起的 keep-alive / 轮询连接，确保 httpServer.close 立刻完成、端口立刻释放
+            // （否则热交接时新进程可能 EADDRINUSE；测试环境同样能更快收尾）
+            try {
+              if (typeof httpServer.closeIdleConnections === 'function') httpServer.closeIdleConnections();
+              if (typeof httpServer.closeAllConnections === 'function') httpServer.closeAllConnections();
+            } catch (e) {
+              /* ignore */
             }
             setTimeout(finish, 1500).unref();
           }),
