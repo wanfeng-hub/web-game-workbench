@@ -47,13 +47,25 @@
     });
   }
 
+  function adminToken() {
+    try {
+      return (localStorage.getItem('wb_admin') || '').trim();
+    } catch (e) {
+      return '';
+    }
+  }
+
   function apiPost(url, body) {
+    var headers = { 'Content-Type': 'application/json' };
+    var t = adminToken();
+    if (t) headers['x-update-token'] = t;
     return fetch(url, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: headers,
       body: JSON.stringify(body || {}),
     }).then(function (res) {
       return res.json().catch(function () { return {}; }).then(function (data) {
+        if (res.status === 401) throw new Error('需要管理员权限：请通过 ?admin=1 解锁工作台后再试');
         if (!res.ok || data.ok === false) throw new Error((data && data.error) || '请求失败（' + res.status + '）');
         return data;
       });

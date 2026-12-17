@@ -714,8 +714,8 @@ function testGenerator() {
 const BASE_URL_PLACEHOLDER = '';
 
 function makeHttp(base) {
-  async function getJson(p) {
-    const res = await fetch(base + p);
+  async function getJson(p, headers) {
+    const res = await fetch(base + p, { headers: headers || {} });
     const body = await res.json().catch(() => ({}));
     return { status: res.status, body, headers: res.headers };
   }
@@ -735,10 +735,11 @@ function connectClient(base) {
   return new Promise((resolve, reject) => {
     const s = ioClient(base, { transports: ['websocket'], forceNew: true, reconnection: false });
     s.latestRoom = null;
-    s.events = { gameOver: [], timeout: [], announce: [], closed: [], studio: [] };
+    s.events = { gameOver: [], timeout: [], announce: [], closed: [], studio: [], lobby: [] };
     s.on('room', (r) => {
       s.latestRoom = r;
     });
+    s.on('lobby-stats', (d) => s.events.lobby.push(d));
     s.on('game-over', (d) => s.events.gameOver.push(d));
     s.on('turn-timeout', (d) => s.events.timeout.push(d));
     s.on('announce', (d) => s.events.announce.push(d));
@@ -798,7 +799,7 @@ async function testServer() {
     const health = await http.getJson('/health');
     eq(health.status, 200, '/health 返回 200');
     eq(health.body.ok, true, '/health ok=true');
-    inc(health.body.version, '1.3.0', '/health 版本为 1.3.0');
+    inc(health.body.version, '1.4.0', '/health 版本为 1.4.0');
     eq(health.body.autoUpdate, false, '测试实例关闭自动更新');
 
     const ver = await http.getJson('/api/version');
@@ -813,6 +814,17 @@ async function testServer() {
     eq(cat.body.games.length, 5, '目录返回 5 种游戏');
     eq(cat.body.games[0].fields.length > 0, true, '目录带字段 schema');
 
+    // 大厅公开统计：初始为空但结构完整（5 种玩法键齐全）
+    const lobby0 = await http.getJson('/api/lobby');
+    eq(lobby0.status, 200, 'GET /api/lobby 对访客公开');
+    eq(lobby0.body.ok, true, '/api/lobby ok=true');
+    eq(lobby0.body.online, 0, '初始在线人数为 0');
+    eq(Object.keys(lobby0.body.games).length, 5, '大厅统计覆盖 5 种游戏');
+    eq(lobby0.body.games.gomoku.online, 0, '初始五子棋在线 0 人');
+    eq(lobby0.body.games.snake.family, 'realtime', '大厅统计带玩法族别');
+    eq(Array.isArray(lobby0.body.joinable), true, '大厅统计带可加入房间数组');
+    eq(lobby0.body.joinable.length, 0, '初始无可加入房间');
+
     const html = await fetch(base + '/');
     const htmlText = await html.text();
     eq(html.status, 200, '首页可访问');
@@ -820,6 +832,11 @@ async function testServer() {
     inc(htmlText, '匹配链接区', '首页含匹配链接区');
     inc(htmlText, '游戏创作区', '首页含游戏创作区');
     inc(htmlText, 'opsChain', '首页含运行链路节点容器');
+    inc(htmlText, 'adminGate', '首页含管理入口门禁（?admin=1 解锁）');
+    inc(htmlText, 'adminExitBtn', '首页含退出管理按钮');
+    inc(htmlText, 'lobbyRooms', '首页含在线房间（可加入）列表容器');
+    inc(htmlText, 'lobbyOnlineHint', '首页含大厅在线人数提示');
+    inc(htmlText, 'data-admin="1"', '首页创作区导航默认标记为仅管理员可见');
     inc(htmlText, '/socket.io/socket.io.js', '首页引入 socket.io 客户端');
     inc(htmlText, '/studio.js', '首页加载创作区脚本');
     inc(htmlText, '/client.js', '首页加载主脚本');
@@ -832,6 +849,10 @@ async function testServer() {
     const cssText = await cssRes.text();
     inc(cssText, '--accent', '样式定义强调色变量');
     inc(cssText, '@media (max-width: 760px)', '样式包含移动端适配');
+    inc(cssText, 'body:not(.admin-mode) #sec-studio', '样式默认对访客隐藏游戏创作区');
+    inc(cssText, 'body:not(.admin-mode) #opsPanel', '样式默认对访客隐藏运行链路监控');
+    inc(cssText, '.game-card-online', '样式包含游戏卡片在线人数行');
+    inc(cssText, '.lobby-room', '样式包含可加入房间列表');
 
     const jsRes = await fetch(base + '/client.js');
     eq(jsRes.status, 200, 'client.js 可访问');
@@ -981,12 +1002,51 @@ async function testServer() {
     eq(goodToken.status, 200, '正确令牌通过校验');
     const upd401 = await http.postJson('/api/admin/update', {});
     eq(upd401.status, 401, '更新接口同样受令牌保护');
+
+    // 创作区写入接口：未解锁的访客一律 401（防止绕过页面直接改内容）
+    const gen401 = await http.postJson('/api/studio/generate', { kind: 'art' });
+    eq(gen401.status, 401, '创作区生成接口对访客返回 401');
+    eq(gen401.body.ok, false, '生成接口 401 响应 ok:false');
+    const apply401 = await http.postJson('/api/studio/apply', { category: 'art', id: 'art-default' });
+    eq(apply401.status, 401, '创作区采用接口对访客返回 401');
+    const reset401 = await http.postJson('/api/studio/reset', { category: 'art' });
+    eq(reset401.status, 401, '创作区重置接口对访客返回 401');
+    const logic401 = await http.postJson('/api/studio/logic', { game: 'gomoku', size: 15 });
+    eq(logic401.status, 401, '底层逻辑修改接口对访客返回 401');
+    const ops401 = await http.getJson('/api/ops');
+    eq(ops401.status, 401, '链路监控接口对访客返回 401');
+    // 访客可读、可看大厅
+    const studioRead = await http.getJson('/api/studio');
+    eq(studioRead.status, 200, '创作区配置读取保持公开（访客渲染已采用外观）');
+    eq((await http.getJson('/api/lobby')).status, 200, '大厅统计对访客始终公开');
+    // 管理模式解锁接口（校验失败用 200 + ok:false 返回，避免浏览器控制台产生网络报错噪音）
+    const loginBad = await http.postJson('/api/admin/login', {});
+    eq(loginBad.status, 200, '管理解锁校验失败不抛网络错');
+    eq(loginBad.body.ok, false, '无令牌解锁返回 ok:false');
+    inc(loginBad.body.error, '令牌不正确', '解锁失败提示令牌不正确');
+    const loginWrong = await http.postJson('/api/admin/login', {}, { 'x-update-token': 'wrong' });
+    eq(loginWrong.body.ok, false, '错误令牌解锁返回 ok:false');
+    const loginOk = await http.postJson('/api/admin/login', {}, { 'x-update-token': 'test-secret' });
+    eq(loginOk.status, 200, '正确令牌可解锁管理模式');
+    eq(loginOk.body.ok && loginOk.body.admin === true, true, '解锁返回 admin:true');
+    eq(loginOk.body.tokenRequired, true, '解锁返回 tokenRequired:true');
+    // 带令牌后可正常调用
+    const opsOk = await http.getJson('/api/ops', { 'x-update-token': 'test-secret' });
+    eq(opsOk.status, 200, '带令牌可读取链路监控');
+    eq(opsOk.body.ok, true, '带令牌 /api/ops ok');
+    const genOk = await http.postJson('/api/studio/generate', { kind: 'art', count: 1, seed: 'guard-check' }, { 'x-update-token': 'test-secret' });
+    eq(genOk.status, 200, '带令牌可生成美术候选');
+    eq(genOk.body.candidates.length, 1, '带令牌生成返回候选');
+    const logicOk = await http.postJson('/api/studio/logic', { game: 'gomoku', size: 13, winLength: 4 }, { 'x-update-token': 'test-secret' });
+    eq(logicOk.status, 200, '带令牌可修改底层逻辑');
     delete process.env.UPDATE_TOKEN;
 
     /* ----------------------------- 联机：五子棋全流程 ----------------------------- */
     const A = await newClient();
     const B = await newClient();
     const C = await newClient();
+    await waitFor(() => A.events.lobby.length >= 1, 2000, '新连接立即收到一份大厅统计');
+    eq(A.events.lobby[0].games.gomoku.online, 0, '连接初始大厅统计五子棋在线 0 人');
     const tokA = 'tok-A-' + Date.now();
     const tokB = 'tok-B-' + Date.now();
     const tokC = 'tok-C-' + Date.now();
@@ -1003,6 +1063,20 @@ async function testServer() {
     eq(created.seat, 1, '房主入座 1 号位');
     eq(created.gameId, 'gomoku', '房间游戏为五子棋');
     const code = created.code;
+
+    // 大厅在线人数：房主进入五子棋房间后，该玩法在线 1 人且该房间出现在可加入列表
+    await waitFor(() => A.events.lobby.some((s) => s.games.gomoku.online === 1 && s.joinable.some((r) => r.code === code)), 2000, '建房后大厅统计实时推送在线 1 人 + 可加入房间');
+    const lobbyAfterCreate = (await http.getJson('/api/lobby')).body;
+    eq(lobbyAfterCreate.online, 1, '大厅总在线 1 人');
+    eq(lobbyAfterCreate.games.gomoku.online, 1, '五子棋在线 1 人');
+    eq(lobbyAfterCreate.games.gomoku.waiting, 1, '五子棋等待中 1 间');
+    eq(lobbyAfterCreate.games.gomoku.playing, 0, '五子棋对战中 0 间');
+    eq(lobbyAfterCreate.games.connect4.online, 0, '其他玩法在线人数不受影响');
+    eq(lobbyAfterCreate.joinable.length, 1, '可加入房间 1 间');
+    eq(lobbyAfterCreate.joinable[0].code, code, '可加入房间为刚创建的房间');
+    eq(lobbyAfterCreate.joinable[0].host, '甲', '可加入房间带房主昵称');
+    eq(lobbyAfterCreate.joinable[0].gameName, '五子棋', '可加入房间带游戏名');
+    inc(lobbyAfterCreate.joinable[0].summary, '13×13', '可加入房间带当前规则摘要');
 
     await waitFor(() => A.latestRoom && A.latestRoom.code === code, 2000, '房主收到房间广播');
     eq(A.latestRoom.status, 'waiting', '新房状态为等待中');
@@ -1023,6 +1097,13 @@ async function testServer() {
     eq(joinedB.ok, true, '好友凭 6 位房间号加入成功（小写自动转大写）');
     eq(joinedB.seat, 2, '好友入座 2 号位');
     eq(joinedB.code, code, '加入同一房间');
+
+    // 两人到齐：在线人数变为 2，房间满员后不再出现在「可加入」列表
+    await waitFor(() => A.events.lobby.some((s) => s.games.gomoku.online === 2 && s.joinable.length === 0), 2000, '第二人加入后大厅推送在线 2 人且无可加入房间');
+    const lobbyFull = (await http.getJson('/api/lobby')).body;
+    eq(lobbyFull.games.gomoku.online, 2, '两人房间五子棋在线 2 人');
+    eq(lobbyFull.games.gomoku.waiting, 1, '等待开局房间仍计入等待中');
+    eq(lobbyFull.joinable.length, 0, '满员房间不可加入');
 
     await waitFor(() => B.latestRoom && B.latestRoom.players.length === 2, 2000, '双方收到 2 人房间广播');
     eq(B.latestRoom.players[1].label, '白棋', '好友座位称呼为白棋');
@@ -1049,6 +1130,7 @@ async function testServer() {
     eq(A.latestRoom.engine.current, 1, '开局黑棋先手');
     eq(A.latestRoom.engine.winner, 0, '开局未分胜负');
     eq(A.latestRoom.turnDeadline, null, '不限时房间无倒计时');
+    await waitFor(() => A.events.lobby.some((s) => s.games.gomoku.playing === 1 && s.games.gomoku.waiting === 0), 2000, '开局后大厅统计切到对战中');
     await waitFor(() => B.latestRoom && B.latestRoom.status === 'playing', 2000, '乙同步收到开局');
     eq(B.latestRoom.engine.moveCount, 0, '双方初始手数一致');
 
@@ -1127,6 +1209,11 @@ async function testServer() {
     const leaveB = await emit(B, 'leave', {});
     eq(leaveB.ok, true, '乙离开房间');
     await waitFor(() => info.manager.rooms.size === 0, 2000, '空房间自动销毁');
+    await waitFor(() => A.events.lobby.some((s) => s.games.gomoku.online === 0 && s.joinable.length === 0), 2000, '全部离开后大厅在线人数归零');
+    const lobbyEmptyAgain = (await http.getJson('/api/lobby')).body;
+    eq(lobbyEmptyAgain.online, 0, '房间清空后总在线 0 人');
+    eq(lobbyEmptyAgain.games.gomoku.online, 0, '五子棋在线归零');
+    eq(lobbyEmptyAgain.totals.rooms, 0, '大厅统计房间数归零');
 
     /* ----------------------------- 快速匹配：只匹配同类游戏 ----------------------------- */
     await http.postJson('/api/studio/logic', { game: 'snake', size: 13, speedMs: 260, wrap: 1 });
@@ -1149,12 +1236,28 @@ async function testServer() {
     const qG = await emit(G, 'quick-match', { game: 'snake', name: '橙', token: tokG });
     eq(qG.ok && qG.code === qF.code && qG.seat === 2, true, '同游戏快速匹配进入同一等待房');
 
+    // 多玩法并存时，大厅按游戏类型分别统计在线人数与可加入房间
+    const lobbyMulti = (await http.getJson('/api/lobby')).body;
+    eq(lobbyMulti.games.snake.online, 2, '贪吃蛇在线 2 人');
+    eq(lobbyMulti.games.snake.waiting, 1, '贪吃蛇等待中 1 间');
+    eq(lobbyMulti.games.gomoku.online, 0, '未进入五子棋则五子棋在线 0 人');
+    eq(lobbyMulti.joinable.some((r) => r.code === qF.code), false, '两人到齐的蛇房不在可加入列表');
+    eq(lobbyMulti.online, 2, '大厅总在线人数为各玩法之和');
+
     const qH = await emit(H, 'quick-match', { game: 'connect4', name: '四', token: tokH });
     eq(qH.ok, true, '四子棋快速匹配新建房间');
     ok(qH.code !== qF.code, '不同游戏不会被匹配进同一房间');
     eq(qH.gameId, 'connect4', '四子棋房间类型正确');
     await waitFor(() => H.latestRoom && H.latestRoom.code === qH.code, 2000, 'H 收到四子棋房广播');
     eq(H.latestRoom.players[0].label, '红方', '四子棋座位称呼红方');
+
+    const lobbyWith4 = (await http.getJson('/api/lobby')).body;
+    eq(lobbyWith4.games.connect4.online, 1, '四子棋在线 1 人');
+    eq(lobbyWith4.games.connect4.waiting, 1, '四子棋等待中 1 间');
+    eq(lobbyWith4.joinable.length, 1, '可加入房间只有等待中的四子棋房');
+    eq(lobbyWith4.joinable[0].code, qH.code, '可加入房间为四子棋房');
+    eq(lobbyWith4.joinable[0].host, '四', '可加入房间显示房主昵称');
+    eq(lobbyWith4.joinable[0].gameId, 'connect4', '可加入房间带游戏类型');
 
     // 规则热更新：等待中的房间自动使用新规则，对局中/其他游戏不受影响
     const hot = await http.postJson('/api/studio/logic', { game: 'snake', size: 13, speedMs: 100, wrap: 0 });

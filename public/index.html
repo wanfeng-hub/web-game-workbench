@@ -20,10 +20,12 @@
       <span class="brand-sub">分享链接 · 即点即玩</span>
     </div>
     <nav class="topnav" aria-label="页面导航">
-      <a href="#sec-lobby" class="navlink">01 匹配链接区</a>
-      <a href="#sec-studio" class="navlink">02 游戏创作区</a>
+      <a href="#sec-lobby" class="navlink">01 联机大厅</a>
+      <a href="#sec-studio" class="navlink" data-admin="1">02 游戏创作区</a>
     </nav>
     <div class="top-actions">
+      <span id="adminBadge" class="pill pill-ok admin-only"><i class="dot"></i>管理模式</span>
+      <button id="adminExitBtn" class="btn btn-small admin-only" type="button" title="退出管理模式，回到纯联机大厅">退出管理</button>
       <button id="musicToggle" class="btn btn-small" type="button" title="背景音乐开关">♪ 音乐 开</button>
       <span id="connStatus" class="pill pill-warn"><i class="dot"></i><span id="connText">连接中…</span></span>
       <span id="versionBadge" class="pill pill-mono" title="当前前端/服务端版本">v—</span>
@@ -43,9 +45,9 @@
       <div class="section-head">
         <div class="section-head-left">
           <span class="eyebrow">01</span>
-          <h2>匹配链接区</h2>
+          <h2>联机大厅 · 匹配链接区</h2>
         </div>
-        <p class="section-desc">选一种玩法 → 创建房间或快速匹配 → 复制邀请链接发给好友，好友点开即加入。落子校验、回合控制、胜负判定全部由服务端裁决。</p>
+        <p class="section-desc">选一种玩法 → 创建房间或快速匹配 → 复制邀请链接发给好友，好友点开即加入。每张玩法卡片实时显示该游戏在线人数与可加入房间，大厅下方列出等待中的房间可一键加入；落子校验、回合控制、胜负判定全部由服务端裁决。</p>
       </div>
 
       <div class="lobby-grid">
@@ -65,10 +67,18 @@
             <div class="card">
               <div class="card-title-row">
                 <h3>选择游戏类型</h3>
-                <span class="hint">点击卡片切换玩法，当前规则与创作区逻辑页签同步</span>
+                <span class="hint">点击卡片切换玩法；在线人数实时更新</span>
               </div>
               <div id="gameCards" class="game-cards"></div>
               <div class="current-rule"><span class="label">当前规则</span><span id="currentRule">—</span></div>
+            </div>
+
+            <div class="card" id="lobbyRoomsCard">
+              <div class="card-title-row">
+                <h3>在线房间 · 等待加入</h3>
+                <span class="hint" id="lobbyOnlineHint">当前在线 0 人 · 可加入 0 间</span>
+              </div>
+              <div id="lobbyRooms" class="lobby-rooms"></div>
             </div>
 
             <div class="card">
@@ -178,7 +188,7 @@
           <div class="ops-sub">
             <h4>链路调节</h4>
             <div class="admin-token-row">
-              <input id="adminToken" type="text" placeholder="管理令牌（服务端未设 UPDATE_TOKEN 可留空）" autocomplete="off">
+              <input id="adminToken" type="text" placeholder="管理员令牌（解锁后自动填入）" autocomplete="off">
             </div>
             <div class="ops-actions">
               <button id="btnCheckUpdate" class="btn btn-small" type="button">⟳ 立即检查更新</button>
@@ -196,12 +206,13 @@
       </div>
     </section>
 
-    <!-- ============================ 02 游戏创作区 ============================ -->
+    <!-- ============================ 02 游戏创作区（仅管理员解锁后可见） ============================ -->
     <section id="sec-studio" class="section">
       <div class="section-head">
         <div class="section-head-left">
           <span class="eyebrow">02</span>
           <h2>游戏创作区</h2>
+          <span class="pill pill-warn">仅管理员可见</span>
         </div>
         <p class="section-desc">底层逻辑按游戏分别调参，美术资源、音乐音效、特效氛围全站共享。每层都遵循「生成候选 → 预览/试听 → 采用替换」，采用后所有在线玩家即时生效并持久化。</p>
       </div>
@@ -301,8 +312,23 @@
   </main>
 
   <footer class="footer">
-    <span>联机游戏工作台 · 多游戏插件框架 · 服务端权威 · 改完即上线</span>
+    <span>联机游戏工作台 · 分享链接即点即玩 · 改完即上线</span>
   </footer>
+
+  <!-- 管理入口门禁：访问 ?admin=1 时出现，验证管理员令牌后本机记住 -->
+  <div id="adminGate" class="admin-gate hidden" role="dialog" aria-modal="true" aria-labelledby="adminGateTitle">
+    <div class="admin-gate-card">
+      <span class="result-kicker">管理入口</span>
+      <h3 id="adminGateTitle">输入管理员令牌</h3>
+      <p class="hint">访客只看到联机大厅；验证通过后，本机浏览器会记住管理员身份，才显示「游戏创作区」与「运行链路监控」。</p>
+      <input id="adminGateToken" type="password" placeholder="管理员令牌（UPDATE_TOKEN）" autocomplete="off">
+      <p id="adminGateMsg" class="hint"></p>
+      <div class="btn-row">
+        <button id="adminGateSubmit" class="btn btn-primary" type="button">解锁工作台</button>
+        <button id="adminGateCancel" class="btn" type="button">返回纯大厅</button>
+      </div>
+    </div>
+  </div>
 
   <script src="/socket.io/socket.io.js"></script>
   <script src="/studio.js"></script>

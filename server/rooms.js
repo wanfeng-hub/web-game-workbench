@@ -114,6 +114,66 @@ class RoomManager {
     this.io.to(room.code).emit('room', this.publicRoom(room));
   }
 
+  /**
+   * 大厅公开统计（不含房间内部的完整快照，只暴露判断「去哪玩、进哪间」所需的最小信息）：
+   * - games[gameId]：该玩法当前在线人数（已入座且连接中）、房间数、等待中 / 对战中房间数
+   * - joinable：等待中且只有 1 人（可被好友直接加入）的房间列表
+   */
+  lobbySummary() {
+    const perGame = {};
+    for (const def of games.defs) {
+      perGame[def.id] = {
+        id: def.id,
+        name: def.name,
+        family: def.family,
+        familyName: def.familyName,
+        online: 0,
+        rooms: 0,
+        waiting: 0,
+        playing: 0,
+      };
+    }
+    let online = 0;
+    const joinable = [];
+    for (const room of this.rooms.values()) {
+      const g = perGame[room.gameId];
+      const connected = room.players.reduce((n, p) => n + (p.connected ? 1 : 0), 0);
+      online += connected;
+      if (g) {
+        g.rooms++;
+        g.online += connected;
+        if (room.status === 'waiting') g.waiting++;
+        else if (room.status === 'playing') g.playing++;
+      }
+      if (room.status === 'waiting' && room.players.length === 1 && room.players[0].connected) {
+        const host = room.players[0];
+        joinable.push({
+          code: room.code,
+          gameId: room.gameId,
+          gameName: room.def.name,
+          family: room.def.family,
+          host: host.name,
+          summary: room.def.describe(room.cfg),
+          createdAt: room.createdAt,
+        });
+      }
+    }
+    joinable.sort((a, b) => a.createdAt - b.createdAt);
+    return {
+      ok: true,
+      updatedAt: this._now(),
+      online,
+      games: perGame,
+      joinable,
+      totals: { rooms: this.rooms.size, joinable: joinable.length },
+    };
+  }
+
+  _notifyLobby() {
+    if (!this.io) return;
+    this.io.emit('lobby-stats', this.lobbySummary());
+  }
+
   _clearTimers(room) {
     if (room.turnTimer) {
       clearTimeout(room.turnTimer);
@@ -126,7 +186,7 @@ class RoomManager {
     room.turnDeadline = null;
   }
 
-  _deleteRoom(room, reason) {
+  _deleteRoom(room, reason, skipLobby) {
     this._clearTimers(room);
     for (const p of room.players) {
       if (room.players.some((x) => x.token === p.token)) {
@@ -139,6 +199,7 @@ class RoomManager {
       if (p.id) this.socketIndex.delete(p.id);
     }
     this.rooms.delete(room.code);
+    if (!skipLobby) this._notifyLobby();
     if (this.io) {
       if (reason) this.io.to(room.code).emit('room-closed', { reason });
       // 让仍在房间频道的 socket 离开频道
@@ -216,6 +277,7 @@ class RoomManager {
     this._attachSocket(room, player, socketId);
     room.rev++;
     this.broadcast(room);
+    this._notifyLobby();
     return { ok: true, code, seat: 1, token: player.token, gameId: def.id, cfg: { ...cfg } };
   }
 
@@ -229,6 +291,7 @@ class RoomManager {
       this._attachSocket(room, mine, socketId);
       room.rev++;
       this.broadcast(room);
+      this._notifyLobby();
       return { ok: true, code: room.code, seat: mine.seat, token, resumed: true, gameId: room.gameId };
     }
     if (room.status !== 'waiting') return { ok: false, error: '对局进行中，无法加入' };
@@ -253,6 +316,7 @@ class RoomManager {
     room.rev++;
     this._attachSocket(room, player, socketId);
     this.broadcast(room);
+    this._notifyLobby();
     return { ok: true, code: room.code, seat: seatNo, token: player.token, gameId: room.gameId };
   }
 
@@ -294,6 +358,7 @@ class RoomManager {
     this._attachSocket(room, seat, socketId);
     room.rev++;
     this.broadcast(room);
+    this._notifyLobby();
     return { ok: true, code: room.code, seat: seat.seat, token, gameId: room.gameId, status: room.status };
   }
 
@@ -328,6 +393,7 @@ class RoomManager {
       if (secs) room.turnDeadline = this._now() + secs * 1000;
     }
     this.broadcast(room);
+    this._notifyLobby();
     this._scheduleTimers(room);
   }
 
@@ -408,6 +474,7 @@ class RoomManager {
       this._clearTimers(room);
       room.status = 'ended';
       this.broadcast(room);
+      this._notifyLobby();
       if (this.io) {
         this.io.to(room.code).emit('game-over', {
           winner: engine.winner,
@@ -484,6 +551,7 @@ class RoomManager {
       room.updatedAt = this._now();
       room.rev++;
       this.broadcast(room);
+      this._notifyLobby();
       if (this.io) {
         this.io.to(room.code).emit('game-over', { winner: remain.seat, winnerReason: room.engine.winnerReason, code: room.code });
       }
@@ -492,6 +560,7 @@ class RoomManager {
     room.updatedAt = this._now();
     room.rev++;
     this.broadcast(room);
+    this._notifyLobby();
   }
 
   onDisconnect(socketId) {
@@ -504,6 +573,7 @@ class RoomManager {
     player.lastSeen = this._now();
     room.rev++;
     this.broadcast(room);
+    this._notifyLobby();
     const old = this.disconnectTimers.get(player.token);
     if (old) clearTimeout(old);
     const grace = room.status === 'playing' ? this.reconnectMs : Math.max(this.reconnectMs, 0);
@@ -529,11 +599,12 @@ class RoomManager {
     const codes = Array.from(this.rooms.keys());
     for (const code of codes) {
       const room = this.rooms.get(code);
-      if (room) this._deleteRoom(room, '房间已被管理员解散');
+      if (room) this._deleteRoom(room, '房间已被管理员解散', true);
     }
     this.socketIndex.clear();
     for (const t of this.disconnectTimers.values()) clearTimeout(t);
     this.disconnectTimers.clear();
+    this._notifyLobby();
     return codes.length;
   }
 

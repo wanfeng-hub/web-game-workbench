@@ -1,11 +1,13 @@
 # 网页联机游戏工作台 · web-game-workbench
 
-分享一个网址链接，好友点开即可联机游玩。打开根地址就是一体化集成页面，不设独立后台、不需要登录：
+分享一个网址链接，好友点开即可联机游玩。打开根地址就是**联机大厅**，访客无需登录、只看得到大厅与对局；「游戏创作区」和「运行链路监控」只对管理员开放（`?admin=1` 输入管理员令牌解锁，本机浏览器记住，顶栏「退出管理」回到纯大厅）：
 
 **线上地址**：<https://qfrjpuzmewyx.sealoshzh.site>（Sealos 杭州 H · My Workspace；在其后加 `?room=CODE` 即邀请链接）
+**管理入口**：<https://qfrjpuzmewyx.sealoshzh.site/?admin=1>（令牌为部署时设置的 `UPDATE_TOKEN`）
 
-- **01 匹配链接区**：游戏类型卡片（5 种玩法）→ 创建房间 / 快速匹配 / 6 位房号加入 → 复制 `?room=CODE` 分享链接 → 双方准备 → 对局 → 结算 → 再来一局；右侧（窄屏自动堆叠到下方）是「运行链路监控与调节」面板。
-- **02 游戏创作区**：底层逻辑（按游戏分页签的动态表单）、美术资源、音乐音效、特效氛围四层，全部支持 **生成候选 → 预览/试听 → 采用替换**，采用后实时广播到所有在线页面并持久化。
+- **01 联机大厅 · 匹配链接区**：游戏类型卡片（5 种玩法，每张卡实时显示该游戏在线人数与可加入房间数）→ 创建房间 / 快速匹配 / 6 位房号加入 / 「在线房间」列表一键加入 → 复制 `?room=CODE` 分享链接 → 双方准备 → 对局 → 结算 → 再来一局。
+- **02 游戏创作区（仅管理员）**：底层逻辑（按游戏分页签的动态表单）、美术资源、音乐音效、特效氛围四层，全部支持 **生成候选 → 预览/试听 → 采用替换**，采用后实时广播到所有在线页面并持久化；右侧（窄屏自动堆叠到下方）是「运行链路监控与调节」面板，同样仅管理员可见。
+- **权限边界**：访客只能看大厅、加入房间、对局；创作区写入接口与 `/api/ops`、`/api/admin/*` 在设置 `UPDATE_TOKEN` 后均要求 `x-update-token`，访客绕过页面直接请求也会被 `401` 拒绝。
 
 技术栈：Node.js 22 + Express 4 + Socket.IO 4（服务端权威）；原生 HTML5 Canvas + 响应式 CSS + WebAudio（无前端构建步骤、零外部素材与 API Key 依赖）。
 
@@ -35,7 +37,7 @@ npm run test:browser      # 真无头浏览器（Edge/Chrome CDP）端到端验�
 ## 目录结构
 
 ```
-server/index.js        Express + Socket.IO 入口、REST、Socket 事件、/health、/api/version、/api/ops、/api/studio*、/api/admin/*
+server/index.js        Express + Socket.IO 入口、REST、Socket 事件、/health、/api/version、/api/lobby、/api/ops、/api/studio*、/api/admin/*
 server/rooms.js        房间管理：建房/加入/匹配/准备/落子/再来一局/离开/断线重连/回合计时/实时 tick/规则热更新
 server/games/index.js  游戏注册表 + 插件定义（gomoku / connect4 / tictactoe 内联，reversi / snake 引入）
 server/games/grid.js   GridGame 通用网格引擎（N 连判胜、gravity 重力、reversi 变体）
@@ -44,8 +46,8 @@ server/games/snake.js  实时对战插件（双蛇 tick、食物生长、撞墙/
 server/generator.js    创作区本地确定性生成器（程序化 SVG 壁纸 / 生成式编曲 / 音效参数 / 特效方案）
 server/studio.js       创作区状态：候选草稿池（160 条 FIFO）、采用/重置、持久化 data/studio.json
 server/updater.js      在线自更新：git ls-remote 轮询 → fetch/reset → 自动 npm install / 优雅重启
-public/index.html      一体化集成页面（01 匹配链接区 + 02 游戏创作区）
-public/client.js       大厅/房间/棋盘/输入/动效/链路面板/版本检查
+public/index.html      一体化集成页面（访客仅见 01 联机大厅；?admin=1 令牌解锁后显示 02 游戏创作区与运行链路监控）
+public/client.js       大厅/房间/棋盘/输入/动效/大厅在线人数与可加入房间/管理模式门禁/版本检查
 public/studio.js       创作区面板、WebAudio 合成器、粒子特效覆盖层、背景应用
 public/style.css       响应式样式（桌面 1440 / 移动 390 无横向溢出）
 scripts/start.sh       幂等启动脚本（clone 或 fetch+reset → npm install → exec node）
@@ -100,23 +102,25 @@ CHANGELOG.md / WORKFLOW.md  迭代记录 / 可复用搭建与迭代工作流（�
 | GET | `/health` | `{ok, version, uptime, autoUpdate, paused}` 健康检查 |
 | GET | `/api/version` | 版本 / commit / updateCount / lastError / startedAt（前端每 20s 轮询发现新版本） |
 | GET | `/api/catalog` | 默认游戏 + 全部游戏插件目录（前端卡片与动态表单的数据源） |
-| GET | `/api/studio` | 创作区当前状态（含 `revision`、`summaries` 规则摘要） |
-| POST | `/api/studio/generate` | `{kind, prompt?, count?, seed?}` 生成候选（不采用不生效） |
-| POST | `/api/studio/apply` | `{category, id}` 采用草稿池候选 |
-| POST | `/api/studio/reset` | `{category?, game?}` 重置一层或全部 |
-| POST | `/api/studio/logic` | `{game, ...patch}` 修改某游戏底层逻辑并热重开其等待中房间 |
-| GET | `/api/ops` | 链路监控：在线数、房间分布、活跃房间、游戏分布、版本、自更新状态、`lastTimeout` 等 |
-| POST | `/api/admin/update` | 立即检查更新（可能触发服务重启） |
-| POST | `/api/admin/pause` | `{paused}` 暂停/恢复「新建房间」 |
-| POST | `/api/admin/dissolve` | 解散全部房间 |
-| POST | `/api/admin/announce` | `{text}` 向全部在线页面广播公告（≤200 字） |
-| POST | `/api/admin/reload` | 广播 `force-reload`，让所有在线页面刷新 |
+| GET | `/api/lobby` | 大厅公开统计：各玩法在线人数 / 等待中 / 对战中房间数 + 可加入的等待中房间列表（访客可用） |
+| GET | `/api/studio` | 创作区当前状态（含 `revision`、`summaries` 规则摘要；访客渲染已采用外观需要，公开只读） |
+| POST | `/api/studio/generate` | 🔒 `{kind, prompt?, count?, seed?}` 生成候选（不采用不生效） |
+| POST | `/api/studio/apply` | 🔒 `{category, id}` 采用草稿池候选 |
+| POST | `/api/studio/reset` | 🔒 `{category?, game?}` 重置一层或全部 |
+| POST | `/api/studio/logic` | 🔒 `{game, ...patch}` 修改某游戏底层逻辑并热重开其等待中房间 |
+| GET | `/api/ops` | 🔒 链路监控：在线数、房间分布、活跃房间、游戏分布、版本、自更新状态、`lastTimeout` 等 |
+| POST | `/api/admin/login` | `x-update-token` 校验管理员令牌解锁工作台（失败返回 `200 + ok:false`） |
+| POST | `/api/admin/update` | 🔒 立即检查更新（可能触发服务重启） |
+| POST | `/api/admin/pause` | 🔒 `{paused}` 暂停/恢复「新建房间」 |
+| POST | `/api/admin/dissolve` | 🔒 解散全部房间 |
+| POST | `/api/admin/announce` | 🔒 `{text}` 向全部在线页面广播公告（≤200 字） |
+| POST | `/api/admin/reload` | 🔒 广播 `force-reload`，让所有在线页面刷新 |
 
-`/api/admin/*` 复用 `UPDATE_TOKEN` 保护：设置了该环境变量时请求须带 `x-update-token` 头，否则 `401`；未设置时工作台按钮直接可用。
+带 🔒 的接口在设置了 `UPDATE_TOKEN` 时须带 `x-update-token` 头，否则 `401`；未设置时（本地开发）直接可用。管理员访问 `/?admin=1` 输入令牌 → `POST /api/admin/login` 通过 → 令牌保存在 `localStorage.wb_admin`，`<body>` 加上 `admin-mode` 后才渲染「游戏创作区」和「运行链路监控」；「退出管理」清除本地令牌回到纯大厅。
 
 Socket.IO 事件（客户端 → 服务端，均带 ack）：`create-room {game,name,token}`、`quick-match {game,name,token}`、`join-room {code,name,token}`、`resume {token,code}`、`ready {ready}`、`move {move}`、`rematch`、`leave`。
 
-Socket.IO 事件（服务端 → 客户端）：`room`、`room-closed`、`game-over`、`turn-timeout`、`studio-update`、`announce`、`version-updated`、`server-restarting`、`force-reload`、`service-state`。
+Socket.IO 事件（服务端 → 客户端）：`room`、`room-closed`、`game-over`、`turn-timeout`、`lobby-stats`（各游戏在线人数 + 可加入房间，连接即发、房间变化即推）、`studio-update`、`announce`、`version-updated`、`server-restarting`、`force-reload`、`service-state`。
 
 ## 环境变量
 
@@ -128,7 +132,7 @@ Socket.IO 事件（服务端 → 客户端）：`room`、`room-closed`、`game-o
 | `BRANCH` | `main` | 部署/更新分支 |
 | `REPO_DIR` | 项目根 | 运行期代码目录（`scripts/start.sh` 自动设为 `APP_DIR`） |
 | `UPDATE_POLL_MS` | `15000` | 自更新轮询间隔 |
-| `UPDATE_TOKEN` | 空 | 设置后 `/api/admin/*` 需要 `x-update-token` |
+| `UPDATE_TOKEN` | 空 | 管理员令牌：设置后 `/api/admin/*`、`/api/ops` 与创作区写入接口（`POST /api/studio/*`）需要 `x-update-token`；也是 `/?admin=1` 解锁工作台的口令 |
 | `STUDIO_FILE` | `data/studio.json` | 创作区正式配置持久化路径 |
 | `STUDIO_PERSIST` | 开启 | `0` 关闭持久化（测试用） |
 | `APP_DIR` | `/app`（容器） | `scripts/start.sh` 的代码目录 |
@@ -137,8 +141,8 @@ Socket.IO 事件（服务端 → 客户端）：`room`、`room-closed`、`game-o
 
 ## 测试与验收
 
-- `npm test`：1374 项断言，覆盖插件契约、5 种引擎规则（非法输入、胜负、平局、翻转、穿墙、撞身、迎头）、生成器确定性、服务端 REST + 真实 Socket.IO 双人联机全流程、管理员令牌、超时自动落子、ops、公告/暂停/解散、重启持久化与旧版扁平逻辑配置迁移。
-- `npm run test:browser`：真实无头 Edge/Chrome 69 项断言，覆盖桌面 1440 与移动端 390 布局无横向溢出、控制台零报错、切卡联动、改底层逻辑、创建房间、第二客户端加入、Canvas 点击落子四连判胜、结算特效、再来一局、离开、四类创作资源生成→试听/试放→采用、刷新持久化、逻辑重置、音乐开关。
+- `npm test`：1439 项断言，覆盖插件契约、5 种引擎规则（非法输入、胜负、平局、翻转、穿墙、撞身、迎头）、生成器确定性、服务端 REST + 真实 Socket.IO 双人联机全流程、管理员令牌（含创作区写入 / ops 越权 401 与门禁解锁）、大厅在线人数与可加入房间实时推送、超时自动落子、ops、公告/暂停/解散、重启持久化与旧版扁平逻辑配置迁移。
+- `npm run test:browser`：真实无头 Edge/Chrome 114 项断言，覆盖访客视角（创作区/链路监控隐藏、越权接口 401）、大厅实时在线人数与列表一键加入、`?admin=1` 令牌门禁（错令牌拒绝 / 正确令牌解锁 / 刷新记住 / 退出管理）、桌面 1440 与移动端 390 布局无横向溢出、控制台零报错、切卡联动、改底层逻辑、创建房间、第二客户端加入、Canvas 点击落子四连判胜、结算特效、再来一局、离开、四类创作资源生成→试听/试放→采用、刷新持久化、逻辑重置、音乐开关。
 
 ## 部署与在线更新
 
@@ -163,4 +167,4 @@ sh scripts/publish.sh
 
 - `data/` 已被 `.gitignore` 忽略，**不要提交运行期用户配置**（`data/studio.json`）。
 - 容器内 `data/` 位于容器可写层：自动更新与进程重启不会丢失，但容器被重建/重新调度时会随实例消失；需要跨实例长期保留时请为 `/app/data` 挂载持久卷。
-- 公开部署时建议设置 `UPDATE_TOKEN`，并在工作台「链路面板 → 管理员令牌」输入同一令牌后再使用调节按钮。
+- 公开部署时建议设置 `UPDATE_TOKEN`：访客只需打开根地址玩；管理员访问 `/?admin=1` 输入同一令牌解锁「游戏创作区 / 运行链路监控 / 链路调节按钮」，解锁后本机浏览器记住，可随时在顶栏「退出管理」回到纯大厅。

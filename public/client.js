@@ -30,6 +30,9 @@
   var my = { seat: null, code: null };
   var latestStudio = null;
   var latestOps = null;
+  var lobbyStats = null;
+  var adminMode = false;
+  var opsTimer = null;
   var loadedVersion = '';
   var currentVersion = '';
   var clockSkew = 0;
@@ -164,6 +167,9 @@
       updateCurrentRule();
       if (room) drawBoard();
     });
+    socket.on('lobby-stats', function (s) {
+      onLobbyStats(s);
+    });
   }
 
   /* ------------------------------- 版本检查与刷新提示 ------------------------------- */
@@ -249,6 +255,9 @@
       card.appendChild(top);
       card.appendChild(el('div', 'game-card-tag', def.tagline || ''));
       card.appendChild(el('div', 'game-card-desc', def.desc || ''));
+      var onlineRow = el('div', 'game-card-online');
+      onlineRow.setAttribute('data-online', def.id);
+      card.appendChild(onlineRow);
       var rule = latestStudio && latestStudio.summaries && latestStudio.summaries[def.id] ? latestStudio.summaries[def.id] : def.summary;
       card.appendChild(el('div', 'game-card-rule', rule || ''));
       card.addEventListener('click', function () {
@@ -260,6 +269,90 @@
       });
       host.appendChild(card);
     });
+    updateLobbyCounts();
+  }
+
+  /* ------------------------------- 大厅在线人数与可加入房间 ------------------------------- */
+
+  function onLobbyStats(s) {
+    if (!s || !s.games) return;
+    lobbyStats = s;
+    updateLobbyCounts();
+    renderLobbyRooms();
+  }
+
+  function loadLobby() {
+    return fetchJson('/api/lobby').then(onLobbyStats).catch(function () { /* ignore */ });
+  }
+
+  function gameOnlineInfo(id) {
+    var g = lobbyStats && lobbyStats.games ? lobbyStats.games[id] : null;
+    return g || { online: 0, waiting: 0, playing: 0, rooms: 0 };
+  }
+
+  function updateLobbyCounts() {
+    var cards = document.querySelectorAll('#gameCards .game-card');
+    for (var i = 0; i < cards.length; i++) {
+      var gid = cards[i].getAttribute('data-game');
+      var g = gameOnlineInfo(gid);
+      var row = cards[i].querySelector('.game-card-online');
+      if (!row) continue;
+      row.textContent = '';
+      row.appendChild(el('i', 'online-dot' + (g.online > 0 ? ' on' : '')));
+      row.appendChild(document.createTextNode(g.online > 0 ? '在线 ' + g.online + ' 人' : '暂无在线'));
+      if (g.waiting > 0) row.appendChild(el('b', 'online-join', '可加入 ' + g.waiting + ' 间'));
+      else if (g.playing > 0) row.appendChild(el('b', 'online-play', '对战中 ' + g.playing + ' 间'));
+      row.classList.toggle('has-online', g.online > 0);
+    }
+    var hint = $('lobbyOnlineHint');
+    if (hint) {
+      var s = lobbyStats || {};
+      var joinable = s.joinable && s.joinable.length ? s.joinable.length : 0;
+      hint.textContent = '当前在线 ' + (s.online || 0) + ' 人 · 可加入 ' + joinable + ' 间';
+    }
+  }
+
+  function renderLobbyRooms() {
+    var host = $('lobbyRooms');
+    if (!host) return;
+    host.textContent = '';
+    var list = (lobbyStats && lobbyStats.joinable) || [];
+    if (!list.length) {
+      host.appendChild(el('div', 'lobby-rooms-empty', '暂时没有等待中的房间：选一种玩法，点「创建房间」或「快速匹配」，你的房间会实时出现在这里，好友可直接点「加入房间」。'));
+      return;
+    }
+    list.forEach(function (r) {
+      var row = el('div', 'lobby-room');
+      row.setAttribute('data-code', r.code);
+      var info = el('div', 'lobby-room-info');
+      var title = el('div', 'lobby-room-title');
+      title.appendChild(el('span', 'badge badge-game', r.gameName));
+      title.appendChild(el('strong', 'lobby-room-code', r.code));
+      title.appendChild(el('span', 'pill pill-warn', (r.host || '房主') + ' 等待中'));
+      info.appendChild(title);
+      info.appendChild(el('div', 'lobby-room-sub', '1 / 2 人 · ' + (r.summary || '')));
+      var btn = el('button', 'btn btn-small btn-primary', '加入房间');
+      btn.type = 'button';
+      btn.addEventListener('click', function () {
+        joinRoomFromLobby(r.code);
+      });
+      row.appendChild(info);
+      row.appendChild(btn);
+      host.appendChild(row);
+    });
+  }
+
+  function joinRoomFromLobby(code) {
+    if (!code) return;
+    var name = nameFromInput();
+    if (!name) {
+      wbToast('请先填写昵称，再点击「加入房间」', 'err');
+      var input = $('nickname');
+      if (input) input.focus();
+      return;
+    }
+    clearUrlRoomParam();
+    joinRoomFlow(code, name);
   }
 
   function showInvite(code) {
@@ -1240,10 +1333,143 @@
     if (metaEl) metaEl.textContent = meta;
   }
 
+  /* ------------------------------- 管理模式（令牌解锁） ------------------------------- */
+
+  var ADMIN_KEY = 'wb_admin';
+
+  function storedAdminToken() {
+    try {
+      return (localStorage.getItem(ADMIN_KEY) || '').trim();
+    } catch (e) {
+      return '';
+    }
+  }
+
+  function applyAdminMode(on) {
+    adminMode = !!on;
+    document.body.classList.toggle('admin-mode', adminMode);
+    var tokenInput = $('adminToken');
+    if (adminMode) {
+      var tok = storedAdminToken();
+      if (tokenInput && tok) tokenInput.value = tok;
+      pollOps();
+      if (opsTimer) clearInterval(opsTimer);
+      opsTimer = setInterval(pollOps, 3000);
+    } else {
+      if (opsTimer) {
+        clearInterval(opsTimer);
+        opsTimer = null;
+      }
+      if (tokenInput) tokenInput.value = '';
+    }
+  }
+
+  function openAdminGate(msg) {
+    var gate = $('adminGate');
+    if (!gate) return;
+    gate.classList.remove('hidden');
+    var msgEl = $('adminGateMsg');
+    if (msgEl) msgEl.textContent = msg || '';
+    var input = $('adminGateToken');
+    if (input) {
+      input.value = '';
+      setTimeout(function () {
+        try { input.focus(); } catch (e) { /* ignore */ }
+      }, 40);
+    }
+  }
+
+  function closeAdminGate() {
+    var gate = $('adminGate');
+    if (gate) gate.classList.add('hidden');
+    try {
+      var u = new URL(location.href);
+      if (u.searchParams.has('admin')) {
+        u.searchParams.delete('admin');
+        history.replaceState(null, '', u.pathname + (u.searchParams.toString() ? '?' + u.searchParams.toString() : '') + u.hash);
+      }
+    } catch (e) { /* ignore */ }
+  }
+
+  function verifyAdminToken(token) {
+    return fetch('/api/admin/login', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-update-token': token || '' },
+      body: '{}',
+    }).then(function (res) {
+      return res.json().catch(function () { return {}; }).then(function (data) {
+        return { ok: res.ok && !!data && data.ok !== false, status: res.status, error: (data && data.error) || '' };
+      });
+    }).catch(function (e) {
+      return { ok: false, status: 0, error: '网络异常：' + e.message };
+    });
+  }
+
+  function submitAdminGate() {
+    var input = $('adminGateToken');
+    var token = input ? input.value.trim() : '';
+    var msg = $('adminGateMsg');
+    if (!token) {
+      if (msg) msg.textContent = '请输入管理员令牌';
+      if (input) input.focus();
+      return;
+    }
+    var btn = $('adminGateSubmit');
+    if (btn) btn.disabled = true;
+    if (msg) msg.textContent = '验证中…';
+    verifyAdminToken(token).then(function (r) {
+      if (btn) btn.disabled = false;
+      if (!r.ok) {
+        if (msg) {
+          var bad = r.status === 401 || (r.error && r.error.indexOf('令牌') >= 0);
+          msg.textContent = bad ? '令牌不正确，请重新输入' : '验证失败：' + (r.error || '请稍后重试');
+        }
+        return;
+      }
+      try { localStorage.setItem(ADMIN_KEY, token); } catch (e) { /* ignore */ }
+      closeAdminGate();
+      applyAdminMode(true);
+      wbToast('管理模式已解锁：已显示游戏创作区与运行链路监控', 'ok');
+      if (window.Studio && window.Studio.refresh) window.Studio.refresh();
+    });
+  }
+
+  function exitAdminMode() {
+    try { localStorage.removeItem(ADMIN_KEY); } catch (e) { /* ignore */ }
+    applyAdminMode(false);
+    wbToast('已退出管理模式，回到纯联机大厅', 'ok');
+  }
+
+  function checkAdminSession() {
+    var stored = storedAdminToken();
+    if (stored) {
+      verifyAdminToken(stored).then(function (r) {
+        if (r.ok) {
+          applyAdminMode(true);
+          return;
+        }
+        try { localStorage.removeItem(ADMIN_KEY); } catch (e) { /* ignore */ }
+        applyAdminMode(false);
+      });
+    }
+    var adminParam = '';
+    try {
+      adminParam = (new URLSearchParams(location.search).get('admin') || '').trim();
+    } catch (e) { /* ignore */ }
+    if (adminParam) openAdminGate('');
+  }
+
   function pollOps() {
-    return fetchJson('/api/ops').then(function (o) {
+    if (!adminMode) return Promise.resolve();
+    return fetchJson('/api/ops', { cache: 'no-store', headers: adminHeaders() }).then(function (o) {
       renderOps(o);
-    }).catch(function () {
+    }).catch(function (e) {
+      if (e && e.status === 401) {
+        try { localStorage.removeItem(ADMIN_KEY); } catch (err) { /* ignore */ }
+        applyAdminMode(false);
+        wbToast('管理员令牌已失效，请通过 ?admin=1 重新解锁', 'err');
+        return;
+      }
       var upd = $('opsUpdated');
       if (upd) upd.textContent = '刷新失败，重试中…';
       var runtime = document.querySelector('#opsChain [data-node="runtime"]');
@@ -1259,7 +1485,7 @@
   function adminHeaders() {
     var headers = { 'Content-Type': 'application/json' };
     var tokenInput = $('adminToken');
-    var t = tokenInput ? tokenInput.value.trim() : '';
+    var t = storedAdminToken() || (tokenInput ? tokenInput.value.trim() : '');
     if (t) headers['x-update-token'] = t;
     return headers;
   }
@@ -1410,6 +1636,17 @@
       if (room) drawBoard();
     });
     bindAdmin();
+
+    // 管理门禁与退出
+    on('adminGateSubmit', 'click', submitAdminGate);
+    on('adminGateCancel', 'click', function () {
+      closeAdminGate();
+      wbToast('已返回纯联机大厅', 'ok');
+    });
+    on('adminExitBtn', 'click', exitAdminMode);
+    on('adminGateToken', 'keydown', function (ev) {
+      if (ev.key === 'Enter') submitAdminGate();
+    });
   }
 
   function on(id, evt, fn) {
@@ -1419,12 +1656,14 @@
 
   function boot() {
     bindUi();
+    checkAdminSession();
     fetchJson('/api/catalog').then(function (cat) {
       catalog = cat.games || [];
       defaultGame = cat.defaultGame || 'gomoku';
       if (!findDef(selectedGame)) selectedGame = defaultGame;
       if (!findDef(selectedGame) && catalog.length) selectedGame = catalog[0].id;
       renderGameCards();
+      loadLobby();
       initSocket();
       var p = window.Studio && window.Studio.init ? window.Studio.init({ socket: socket, catalog: catalog, initialTab: window.__wbInitialTab }) : null;
       if (p && p.then) {
@@ -1438,8 +1677,6 @@
         });
       }
       loadVersion(true);
-      pollOps();
-      setInterval(pollOps, 3000);
       setInterval(checkVersion, 20000);
       setInterval(tickCountdown, 500);
     }).catch(function (e) {

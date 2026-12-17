@@ -34,15 +34,15 @@
 4. 断线重连：`localStorage.wb_token`，默认 60 秒宽限期（`reconnectMs`）。
 5. 基础 UI：玩家列表、回合/倒计时提示、结算浮层、连接状态。
 6. 自更新就绪：`server/updater.js` + `scripts/start.sh` + `/api/version` + 前端刷新横幅。
-7. 一体化集成页面：01 匹配链接区（含运行链路监控与调节）+ 02 游戏创作区（底层逻辑 / 美术资源 / 音乐音效 / 特效氛围，均支持「生成候选 → 预览/试听 → 采用替换」）。
+7. 一体化集成页面：01 联机大厅 · 匹配链接区（含运行链路监控与调节）+ 02 游戏创作区（底层逻辑 / 美术资源 / 音乐音效 / 特效氛围，均支持「生成候选 → 预览/试听 → 采用替换」）。1.4.0 起访客默认只看到 01 大厅与房间对局；创作区与链路监控仅管理员通过 `/?admin=1` 输入 `UPDATE_TOKEN` 解锁后可见（服务端写入接口同样校验令牌）。
 8. 多游戏插件框架：新玩法只写 `server/games/<id>.js` 并注册，房间、匹配、断线重连、热更新、创作区逻辑表单、监控统计、前端渲染与输入全部自动适配。
 
 验收命令：
 
 ```sh
-npm test                 # 端到端自测（1374 断言）
+npm test                 # 端到端自测（1439 断言）
 npm start &              # 本地服务
-node test/browser-e2e.js # 可选：真无头浏览器 CDP 验收（69 断言、控制台零报错、1440/390 无横向溢出）
+node test/browser-e2e.js # 可选：真无头浏览器 CDP 验收（114 断言、控制台零报错、1440/390 无横向溢出）
 ```
 
 ---
@@ -166,10 +166,11 @@ GH_TOKEN=<PAT> sh scripts/github-setup.sh [owner/repo]
 
 验收顺序：
 1. `GET <域名>/health` → `{"ok":true,...}`；
-2. 主页渲染出「01 匹配链接区」与「02 游戏创作区」；
-3. 创作区生成一张背景并采用 → 全站背景替换；
-4. 创建房间得到 `?room=XXXXXX` → 第二个浏览器/无痕窗口打开该链接 → 填昵称自动加入 → 双方准备 → 落子/转向实时同步 → 结算与再来一局；
-5. 工作台链路面板显示版本、在线数、活跃房间、游戏分布。
+2. 访客打开根地址只有「01 联机大厅」：5 张玩法卡（含在线人数行）、在线房间列表、创建/匹配/加入；创作区与链路监控不可见；
+3. 管理员打开 `/?admin=1` → 输入 `UPDATE_TOKEN` → 顶栏出现「管理模式 / 退出管理」，才显示 02 游戏创作区与运行链路监控；
+4. 创作区生成一张背景并采用 → 全站背景替换（访客端也立即生效）；
+5. 创建房间得到 `?room=XXXXXX`（或另一访客在大厅「在线房间」列表直接点「加入房间」）→ 双方准备 → 落子/转向实时同步 → 结算与再来一局；建房/进房后大厅在线人数实时变化；
+6. 工作台链路面板显示版本、在线数、活跃房间、游戏分布；访客直接请求 `/api/ops`、`POST /api/studio/generate` 均返回 401。
 
 ---
 
@@ -198,13 +199,17 @@ push 到 GitHub main
   ├─ public/* 变化：立即生效，用户刷新页面即见新 UI
   ├─ package.json 变化：自动 npm install --omit=dev
   └─ server/* 变化：广播 server-restarting → 优雅退出 → K8s 拉起新容器 → Socket.IO 自动重连
-前端每 20s 查 /api/version（链路面板每 3s 轮询也会发现）→ 版本变化 → 顶部「新版本已就绪，点击刷新」
+前端每 20s 查 /api/version（管理员链路面板每 3s 轮询 /api/ops 也会发现）→ 版本变化 → 顶部「新版本已就绪，点击刷新」
 ```
 
 - `scripts/publish.sh` 发现未提交改动会拒绝执行；`UPDATE_TOKEN` 与线上不一致时 `POST /api/admin/update` 返回 401，但容器 15s 轮询仍会自动更新，脚本继续等待 `/api/version` 匹配。
 - 首次从旧版本升级需在 Sealos 应用管理里重启一次容器，之后闭环全自动。
 - 静态资源响应带 `Cache-Control: no-cache, no-store, must-revalidate`，刷新必拿最新版本。
 - 用户对程序化美术不满意时：用图像生成能力产出更高质量素材，作为内置素材提交进仓库（或接入候选列表）再推送，不引入实时外部生成服务。
+
+本轮已落地改进（1.4.0）：
+- 「客户端只有联机大厅的内容，工作台才能更改游戏内容」→ 访客默认只渲染联机大厅（创作区 / 链路监控 / 创作区导航均通过 `body:not(.admin-mode)` 隐藏）；管理员访问 `/?admin=1` 输入 `UPDATE_TOKEN`，经 `POST /api/admin/login` 校验通过后写入 `localStorage.wb_admin` 并给 `<body>` 加 `admin-mode`；顶栏「退出管理」清除令牌回到纯大厅；同时 `POST /api/studio/generate|apply|reset|logic`、`/api/ops` 与 `/api/admin/*` 全部校验 `x-update-token`，访客绕过页面直接请求返回 401（`GET /api/studio`、`GET /api/lobby` 保持公开只读）。
+- 「进入某个游戏类型房间后，联机大厅显示在线人数，方便确定加入哪个游戏」→ `RoomManager.lobbySummary()` + `GET /api/lobby` + Socket 事件 `lobby-stats`（新连接即发、建房/加入/开局/结算/离开/掉线/重连/解散等节点实时推送，由 `_notifyLobby()` 触发）；前端每张玩法卡显示「在线 N 人 · 可加入 M 间」，大厅新增「在线房间 · 等待加入」列表显示房号 / 房主昵称 / 规则摘要，点「加入房间」即可入座，未填昵称会提示先填。
 
 ---
 
@@ -218,7 +223,7 @@ push 到 GitHub main
 | `BRANCH` | `main` | 服务 / 启动脚本 | 分支 |
 | `REPO_DIR` | 项目根 / `APP_DIR` | 服务 | 自更新工作目录 |
 | `UPDATE_POLL_MS` | `15000` | 服务 | 自更新轮询间隔 |
-| `UPDATE_TOKEN` | 空 | 服务 | 设置后 `/api/admin/*` 需 `x-update-token`；`publish.sh` 用同名变量 |
+| `UPDATE_TOKEN` | 空 | 服务 | 管理员令牌：设置后 `/api/admin/*`、`/api/ops`、`POST /api/studio/*` 需 `x-update-token`；也是 `/?admin=1` 解锁工作台的口令；`publish.sh` 用同名变量 |
 | `STUDIO_FILE` | `data/studio.json` | 服务 | 创作区持久化文件 |
 | `STUDIO_PERSIST` | 开 | 服务 | `0` 关闭持久化 |
 | `APP_DIR` | `/app` | `scripts/start.sh` | 代码目录 |
@@ -234,7 +239,10 @@ push 到 GitHub main
 
 | 现象 | 排查 |
 | --- | --- |
-| `/api/admin/*` 返回 401 | 线上设置了 `UPDATE_TOKEN`；在工作台链路面板填写管理员令牌，或脚本请求带上 `UPDATE_TOKEN` / `x-update-token` |
+| `/api/admin/*` 返回 401 | 线上设置了 `UPDATE_TOKEN`；先访问 `/?admin=1` 输入同一令牌解锁（解锁后请求自动带 `x-update-token`），或脚本请求带上 `UPDATE_TOKEN` / `x-update-token` |
+| 看不到「游戏创作区 / 运行链路监控」 | 1.4.0 起访客默认只有联机大厅；访问 `/?admin=1` 输入管理员令牌解锁，本机浏览器会记住，顶栏「退出管理」可切回纯大厅 |
+| 创作区生成/采用或点击调节按钮报「需要管理员权限 / 401」 | `localStorage.wb_admin` 令牌与服务端 `UPDATE_TOKEN` 不一致或已失效；访问 `/?admin=1` 重新解锁即可 |
+| 大厅在线人数不更新 | 页面通过 Socket 事件 `lobby-stats` 实时接收（断线重连后自动补发）；可用 `GET /api/lobby` 核对当前统计 |
 | `publish.sh` 等待超时 | 看脚本打印的线上 `version/commit/updateCount/lastError`；确认线上 `AUTO_UPDATE=1`、容器能访问 GitHub、分支一致；首次从旧版本升级需在 Sealos 重启一次容器 |
 | 容器启动 CrashLoop | 检查 `REPO_URL` 是否为公开仓库地址（无 token）、仓库是否 Public、分支是否存在；查看容器日志中 `[start]` 与 `[web-game-workbench]` 输出 |
 | 断线后无法回到座位 | token 存在 `localStorage.wb_token`；超过宽限期（默认 60s）或房间已结束/被解散则需重新加入；确认内网穿透/网关未提前断开 WebSocket |

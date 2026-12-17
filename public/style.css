@@ -1707,3 +1707,184 @@ input[type="text"]:focus {
     grid-template-columns: 1fr;
   }
 }
+
+/* ------------------------------- 管理模式门禁（访客只看联机大厅） ------------------------------- */
+
+body:not(.admin-mode) #sec-studio,
+body:not(.admin-mode) #opsPanel,
+body:not(.admin-mode) .admin-only,
+body:not(.admin-mode) .navlink[data-admin="1"] {
+  display: none !important;
+}
+
+body:not(.admin-mode) .lobby-grid {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+body:not(.admin-mode) .lobby-main {
+  max-width: 860px;
+  margin: 0 auto;
+  width: 100%;
+}
+
+.admin-gate {
+  position: fixed;
+  inset: 0;
+  z-index: 120;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 18px;
+  background: rgba(10, 18, 36, 0.55);
+  backdrop-filter: blur(4px);
+}
+
+.admin-gate.hidden {
+  display: none;
+}
+
+.admin-gate-card {
+  width: min(430px, 100%);
+  background: #fff;
+  border-radius: 16px;
+  padding: 20px 20px 18px;
+  box-shadow: 0 24px 60px rgba(10, 20, 45, 0.35);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.admin-gate-card h3 {
+  margin: 0;
+  font-size: 18px;
+}
+
+.admin-gate-card .hint {
+  line-height: 1.6;
+}
+
+.admin-gate-card input {
+  width: 100%;
+  padding: 10px 12px;
+  font-size: 14px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+}
+
+.admin-gate-card .btn-row {
+  margin-top: 4px;
+}
+
+/* ------------------------------- 大厅在线人数与可加入房间 ------------------------------- */
+
+.game-card-online {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--muted);
+  min-width: 0;
+}
+
+.online-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #b8c4d8;
+  display: inline-block;
+  flex: none;
+}
+
+.game-card-online.has-online {
+  color: #18794e;
+}
+
+.game-card-online.has-online .online-dot {
+  background: #22c55e;
+  box-shadow: 0 0 0 3px rgba(34, 197, 94, 0.16);
+}
+
+.game-card-online .online-join {
+  color: #1d4ed8;
+  font-weight: 700;
+}
+
+.game-card-online .online-play {
+  color: #b45309;
+  font-weight: 600;
+}
+
+.lobby-rooms {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.lobby-rooms-empty {
+  font-size: 12.5px;
+  color: var(--muted);
+  background: #f7f9fd;
+  border: 1px dashed var(--line);
+  border-radius: 10px;
+  padding: 12px;
+  text-align: center;
+  line-height: 1.6;
+}
+
+.lobby-room {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  border: 1px solid var(--line);
+  background: #fbfcff;
+  border-radius: 12px;
+  padding: 9px 11px;
+}
+
+.lobby-room-info {
+  min-width: 0;
+  flex: 1;
+}
+
+.lobby-room-title {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  font-size: 13px;
+}
+
+.lobby-room-code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  letter-spacing: 0.06em;
+  font-size: 13.5px;
+  color: var(--ink);
+}
+
+.lobby-room-title .pill {
+  font-size: 11px;
+  padding: 1px 8px;
+}
+
+.lobby-room-sub {
+  margin-top: 3px;
+  font-size: 11.5px;
+  color: var(--muted);
+  line-height: 1.5;
+  word-break: break-word;
+}
+
+@media (max-width: 760px) {
+  body.admin-mode .topnav {
+    display: none;
+  }
+
+  .admin-gate-card {
+    padding: 16px 15px 14px;
+  }
+}

@@ -133,6 +133,8 @@ class CDP {
   let cdp = null;
   let nodeB = null;
   const errors = [];
+  const prevUpdateToken = process.env.UPDATE_TOKEN;
+  process.env.UPDATE_TOKEN = 'e2e-admin-token';
 
   const step = (name) => console.log('  → ' + name);
 
@@ -222,16 +224,100 @@ class CDP {
       return m;
     };
 
-    // 先设置桌面视口并导航
+    // 先设置桌面视口并导航（访客视角，不带 ?admin=1）
     await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 1000, deviceScaleFactor: 1, mobile: false });
     await cdp.send('Page.navigate', { url: base });
     await waitFor(async () => (await evaluate(`document.querySelectorAll('#gameCards .game-card').length`)) === 5, 8000, '首页加载并渲染 5 张游戏卡');
-    await waitFor(async () => (await evaluate(`document.querySelectorAll('#logicGameTabs .logic-game-tab').length`)) === 5, 5000, '创作区逻辑页签渲染 5 个游戏');
-    await waitFor(async () => (await evaluate(`document.querySelectorAll('#opsStats .stat-box').length`)) === 6, 5000, '运行链路统计渲染');
-    await sleep(700);
+    await waitFor(async () => (await evaluate(`document.getElementById('lobbyRooms').textContent`)).indexOf('暂时没有等待中的房间') >= 0, 5000, '大厅在线房间空态渲染');
+    await sleep(600);
 
-    step('桌面 1440 初始页面检查');
-    ok((await evaluate(`document.getElementById('versionBadge').textContent`)).indexOf('v1.3.0') === 0, '顶栏显示版本 v1.3.0');
+    /* ----------------------------- 访客视角：只有联机大厅 ----------------------------- */
+    step('访客视角：只显示联机大厅，创作区与链路监控不可见');
+    ok((await evaluate(`getComputedStyle(document.getElementById('sec-studio')).display`)) === 'none', '访客看不到游戏创作区');
+    ok((await evaluate(`getComputedStyle(document.getElementById('opsPanel')).display`)) === 'none', '访客看不到运行链路监控面板');
+    ok((await evaluate(`getComputedStyle(document.querySelector('.navlink[data-admin="1"]')).display`)) === 'none', '访客看不到创作区导航链接');
+    ok((await evaluate(`getComputedStyle(document.getElementById('adminExitBtn')).display`)) === 'none', '访客看不到退出管理按钮');
+    ok((await evaluate(`document.body.classList.contains('admin-mode')`)) === false, '访客默认不是管理模式');
+    ok((await evaluate(`document.querySelectorAll('#gameCards .game-card .game-card-online').length`)) === 5, '5 张游戏卡均带在线人数行');
+    inc(await evaluate(`document.querySelector('#gameCards .game-card[data-game="gomoku"] .game-card-online').textContent`), '暂无在线', '初始五子棋卡片显示暂无在线');
+    inc(await evaluate(`document.getElementById('lobbyOnlineHint').textContent`), '当前在线 0 人 · 可加入 0 间', '大厅在线人数提示初始为 0');
+    ok((await evaluate(`document.querySelectorAll('#lobbyRooms .lobby-room').length`)) === 0, '初始没有可加入房间');
+    const opsGuest = await fetch(base + '/api/ops');
+    ok(opsGuest.status === 401, '访客直接请求 /api/ops 返回 401');
+    const studioGuest = await fetch(base + '/api/studio/generate', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ kind: 'art' }) });
+    ok(studioGuest.status === 401, '访客直接调用创作区生成接口返回 401');
+    ok((await evaluate(`document.getElementById('currentRule').textContent`)).indexOf('五子棋') >= 0, '访客大厅正常显示当前规则');
+    await checkNoOverflow('访客桌面 1440px');
+    const shotGuest = await screenshot('desktop-guest.png', true);
+    step('访客桌面截图：' + shotGuest);
+
+    /* ----------------------------- 大厅在线人数与可加入房间（访客可用） ----------------------------- */
+    step('大厅在线人数：节点玩家建房后，访客大厅实时显示在线人数与可加入房间');
+    const lobbyNode = ioClient(base, { transports: ['websocket'], forceNew: true, reconnection: false });
+    await new Promise((res, rej) => {
+      lobbyNode.on('connect', res);
+      lobbyNode.on('connect_error', rej);
+      setTimeout(() => rej(new Error('lobbyNode timeout')), 4000);
+    });
+    const emitLobby = (ev, p) =>
+      new Promise((resolve) => {
+        lobbyNode.timeout(4000).emit(ev, p || {}, (err, res) => resolve(err ? { ok: false, error: 'timeout' } : res || {}));
+      });
+    const lc = await emitLobby('create-room', { game: 'tictactoe', name: '大厅访客', token: 'lobby-node-' + Date.now() });
+    ok(lc.ok, '节点玩家创建井字棋等待房间');
+    await waitFor(async () => (await evaluate(`document.querySelector('#gameCards .game-card[data-game="tictactoe"] .game-card-online').textContent`)).indexOf('在线 1 人') >= 0, 4000, '浏览器大厅井字棋卡片实时显示在线 1 人');
+    inc(await evaluate(`document.querySelector('#gameCards .game-card[data-game="tictactoe"] .game-card-online').textContent`), '可加入 1 间', '卡片显示可加入 1 间');
+    inc(await evaluate(`document.getElementById('lobbyOnlineHint').textContent`), '当前在线 1 人 · 可加入 1 间', '大厅顶部提示同步在线人数');
+    inc(await evaluate(`document.querySelector('#gameCards .game-card[data-game="gomoku"] .game-card-online').textContent`), '暂无在线', '其他玩法卡片仍显示暂无在线');
+    await waitFor(async () => (await evaluate(`document.querySelectorAll('#lobbyRooms .lobby-room').length`)) === 1, 4000, '大厅列出 1 个可加入房间');
+    inc(await evaluate(`document.querySelector('#lobbyRooms .lobby-room').textContent`), lc.code, '可加入列表显示房间号');
+    inc(await evaluate(`document.querySelector('#lobbyRooms .lobby-room').textContent`), '大厅访客', '可加入列表显示房主昵称');
+    inc(await evaluate(`document.querySelector('#lobbyRooms .lobby-room').textContent`), '井字棋', '可加入列表显示游戏名');
+    // 未填昵称时点击加入：提示先填昵称，不进入房间
+    await evaluate(`document.querySelector('#lobbyRooms .lobby-room .btn-primary').click()`);
+    await waitFor(async () => (await evaluate(`document.getElementById('toastHost').textContent`)).indexOf('请先填写昵称') >= 0, 3000, '未填昵称点击加入给出提示');
+    ok((await evaluate(`document.getElementById('roomView').classList.contains('hidden')`)) === true, '未填昵称不会进入房间');
+    await evaluate(`(() => { const n = document.getElementById('nickname'); n.value = '大厅甲'; n.dispatchEvent(new Event('input', { bubbles: true })); })()`);
+    await evaluate(`document.querySelector('#lobbyRooms .lobby-room .btn-primary').click()`);
+    await waitFor(async () => (await evaluate(`document.getElementById('roomView').classList.contains('hidden')`)) === false, 4000, '填好昵称后从大厅列表一键加入房间');
+    inc(await evaluate(`document.getElementById('roomGameTag').textContent`), '井字棋', '进入的是列表对应的井字棋房间');
+    ok((await evaluate(`document.getElementById('roomCode').textContent`)).trim() === lc.code, '进入的是列表里那间房：' + lc.code);
+    ok((await evaluate(`document.getElementById('lobbyHome').classList.contains('hidden')`)) === true, '进入房间后隐藏大厅首页');
+    await evaluate(`document.getElementById('leaveRoomBtn').click()`);
+    await waitFor(async () => (await evaluate(`document.getElementById('lobbyHome').classList.contains('hidden')`)) === false, 3000, '离开房间回到大厅');
+    await emitLobby('leave', {});
+    await waitFor(async () => (await evaluate(`document.getElementById('lobbyOnlineHint').textContent`)).indexOf('当前在线 0 人 · 可加入 0 间') >= 0, 4000, '双方离开后大厅在线人数归零');
+    await waitFor(async () => (await evaluate(`document.querySelectorAll('#lobbyRooms .lobby-room').length`)) === 0, 4000, '离开后可加入房间列表清空');
+    inc(await evaluate(`document.getElementById('lobbyRooms').textContent`), '暂时没有等待中的房间', '清空后恢复空态提示');
+    lobbyNode.disconnect();
+
+    /* ----------------------------- 管理入口：?admin=1 令牌解锁 ----------------------------- */
+    step('管理入口：访问 ?admin=1 输入管理员令牌解锁工作台');
+    await cdp.send('Page.navigate', { url: base + '/?admin=1' });
+    await waitFor(async () => (await evaluate(`document.querySelectorAll('#gameCards .game-card').length`)) === 5, 8000, '管理入口页面加载');
+    await waitFor(async () => (await evaluate(`document.getElementById('adminGate').classList.contains('hidden')`)) === false, 4000, '访问 ?admin=1 弹出管理员令牌门禁');
+    ok((await evaluate(`getComputedStyle(document.getElementById('sec-studio')).display`)) === 'none', '解锁前仍看不到创作区');
+    ok((await evaluate(`getComputedStyle(document.getElementById('opsPanel')).display`)) === 'none', '解锁前仍看不到链路监控');
+    await evaluate(`(() => { const i = document.getElementById('adminGateToken'); i.value = 'wrong-token'; i.dispatchEvent(new Event('input', { bubbles: true })); })()`);
+    await evaluate(`document.getElementById('adminGateSubmit').click()`);
+    await waitFor(async () => (await evaluate(`document.getElementById('adminGateMsg').textContent`)).indexOf('令牌不正确') >= 0, 4000, '错误令牌提示令牌不正确');
+    ok((await evaluate(`document.body.classList.contains('admin-mode')`)) === false, '错误令牌不会解锁管理模式');
+    ok((await evaluate(`window.localStorage.getItem('wb_admin')`)) === null, '错误令牌不会被本机记住');
+    await evaluate(`(() => { const i = document.getElementById('adminGateToken'); i.value = 'e2e-admin-token'; i.dispatchEvent(new Event('input', { bubbles: true })); })()`);
+    await evaluate(`document.getElementById('adminGateSubmit').click()`);
+    await waitFor(async () => (await evaluate(`document.body.classList.contains('admin-mode')`)) === true, 4000, '正确令牌解锁管理模式');
+    ok((await evaluate(`document.getElementById('adminGate').classList.contains('hidden')`)) === true, '解锁后关闭门禁弹层');
+    ok((await evaluate(`getComputedStyle(document.getElementById('sec-studio')).display`)) !== 'none', '管理员可见游戏创作区');
+    ok((await evaluate(`getComputedStyle(document.getElementById('opsPanel')).display`)) !== 'none', '管理员可见运行链路监控');
+    ok((await evaluate(`getComputedStyle(document.getElementById('adminBadge')).display`)) !== 'none', '顶栏显示管理模式徽标');
+    ok((await evaluate(`window.localStorage.getItem('wb_admin')`)) === 'e2e-admin-token', '本机浏览器记住管理员令牌');
+    ok((await evaluate(`window.location.search.indexOf('admin') < 0`)) === true, '解锁后地址栏去掉 ?admin=1');
+    await waitFor(async () => (await evaluate(`document.querySelectorAll('#logicGameTabs .logic-game-tab').length`)) === 5, 5000, '创作区逻辑页签渲染 5 个游戏');
+    await waitFor(async () => (await evaluate(`document.querySelectorAll('#opsStats .stat-box').length`)) === 6, 6000, '运行链路统计渲染');
+    await sleep(600);
+
+    step('桌面 1440 初始页面检查（管理模式）');
+    ok((await evaluate(`document.getElementById('versionBadge').textContent`)).indexOf('v1.4.0') === 0, '顶栏显示版本 v1.4.0');
     inc(await evaluate(`document.getElementById('connText').textContent`), '已连接', 'Socket 连接状态显示已连接');
     ok((await evaluate(`document.getElementById('lobbyHome').classList.contains('hidden')`)) === false, '默认展示大厅');
     ok((await evaluate(`document.getElementById('roomView').classList.contains('hidden')`)) === true, '默认隐藏房间视图');
@@ -428,7 +514,8 @@ class CDP {
     // 刷新页面后已采用配置仍生效（持久化）
     await cdp.send('Page.reload', { ignoreCache: true });
     await waitFor(async () => (await evaluate(`document.querySelectorAll('#gameCards .game-card').length`)) === 5, 8000, '刷新后页面重新加载');
-    await sleep(700);
+    await waitFor(async () => (await evaluate(`document.body.classList.contains('admin-mode')`)) === true, 5000, '刷新后本机记住管理员身份自动解锁工作台');
+    await sleep(500);
     const stAfterReload = await (await fetch(base + '/api/studio')).json();
     ok(stAfterReload.state.art.current.id === stAfter.state.art.current.id, '刷新后采用的美术配置保持');
     ok((await evaluate(`document.getElementById('bgLayer').style.backgroundImage`)).indexOf('data:image/svg+xml') >= 0, '刷新后背景仍为新壁纸');
@@ -453,6 +540,7 @@ class CDP {
     await cdp.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true });
     await cdp.send('Page.reload', { ignoreCache: true });
     await waitFor(async () => (await evaluate(`document.querySelectorAll('#gameCards .game-card').length`)) === 5, 8000, '移动端视口重新加载');
+    await waitFor(async () => (await evaluate(`document.body.classList.contains('admin-mode')`)) === true, 5000, '移动端刷新后仍为管理模式');
     await sleep(800);
     ok((await evaluate(`window.innerWidth`)) === 390, '移动端视口宽度 390');
     await checkNoOverflow('移动端 390px 大厅/创作区');
@@ -480,6 +568,24 @@ class CDP {
     const shotMobileArt = await screenshot('mobile-390-art.png', true);
     step('移动端创作区截图：' + shotMobileArt);
 
+    /* ----------------------------- 退出管理模式：回到访客纯大厅 ----------------------------- */
+    step('退出管理模式：回到纯联机大厅（移动端）');
+    await evaluate(`document.getElementById('adminExitBtn').click()`);
+    await waitFor(async () => (await evaluate(`document.body.classList.contains('admin-mode')`)) === false, 3000, '点击退出管理后移除管理模式');
+    ok((await evaluate(`getComputedStyle(document.getElementById('sec-studio')).display`)) === 'none', '退出后创作区对当前页隐藏');
+    ok((await evaluate(`getComputedStyle(document.getElementById('opsPanel')).display`)) === 'none', '退出后链路监控对当前页隐藏');
+    ok((await evaluate(`window.localStorage.getItem('wb_admin')`)) === null, '退出后清除本机管理员令牌');
+    await cdp.send('Page.reload', { ignoreCache: true });
+    await waitFor(async () => (await evaluate(`document.querySelectorAll('#gameCards .game-card').length`)) === 5, 8000, '退出管理后刷新页面');
+    await sleep(600);
+    ok((await evaluate(`document.body.classList.contains('admin-mode')`)) === false, '刷新后仍为访客（只显示联机大厅）');
+    ok((await evaluate(`getComputedStyle(document.getElementById('sec-studio')).display`)) === 'none', '刷新后访客看不到创作区');
+    ok((await evaluate(`getComputedStyle(document.querySelector('.navlink[data-admin="1"]')).display`)) === 'none', '退出后看不到创作区导航入口');
+    ok((await evaluate(`document.querySelectorAll('#gameCards .game-card .game-card-online').length`)) === 5, '访客移动端仍显示 5 张带在线人数的玩法卡');
+    await checkNoOverflow('访客移动端 390px');
+    const shotGuestMobile = await screenshot('mobile-390-guest.png', true);
+    step('访客移动端截图：' + shotGuestMobile);
+
     /* ----------------------------- 控制台零报错 ----------------------------- */
     ok(errors.length === 0, '浏览器控制台零报错' + (errors.length ? '：\n' + errors.join('\n') : ''));
     console.log('\n✅ 真浏览器验收通过：共 ' + passed + ' 项断言，控制台零报错');
@@ -489,6 +595,8 @@ class CDP {
     console.error('\n❌ 真浏览器验收失败：', e && e.stack ? e.stack : e);
     process.exitCode = 1;
   } finally {
+    if (prevUpdateToken === undefined) delete process.env.UPDATE_TOKEN;
+    else process.env.UPDATE_TOKEN = prevUpdateToken;
     try {
       if (nodeB) nodeB.disconnect();
     } catch (e) {

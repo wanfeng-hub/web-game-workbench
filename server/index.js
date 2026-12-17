@@ -88,13 +88,19 @@ function startServer(options = {}) {
     });
   });
 
+  // 大厅公开统计：各玩法在线人数 / 可加入的等待中房间（访客无需令牌）
+  app.get('/api/lobby', (req, res) => {
+    res.json(manager.lobbySummary());
+  });
+
   /* ------------------------------- 创作区接口 ------------------------------- */
+  // 读取开放给所有访客（页面需要按已采用配置渲染壁纸/配乐/特效）；写入仅管理员（UPDATE_TOKEN）
 
   app.get('/api/studio', (req, res) => {
     res.json({ ok: true, state: studio.getState() });
   });
 
-  app.post('/api/studio/generate', (req, res) => {
+  app.post('/api/studio/generate', adminGuard, (req, res) => {
     const body = req.body || {};
     try {
       if (!body.kind || typeof body.kind !== 'string') {
@@ -111,7 +117,7 @@ function startServer(options = {}) {
     }
   });
 
-  app.post('/api/studio/apply', (req, res) => {
+  app.post('/api/studio/apply', adminGuard, (req, res) => {
     const body = req.body || {};
     if (!body.category || !body.id) {
       return res.status(400).json({ ok: false, error: '缺少 category 或 id' });
@@ -121,7 +127,7 @@ function startServer(options = {}) {
     return res.json({ ok: true, category: r.category, current: r.current, state: r.state });
   });
 
-  app.post('/api/studio/reset', (req, res) => {
+  app.post('/api/studio/reset', adminGuard, (req, res) => {
     const body = req.body || {};
     const category = body.category || 'all';
     const game = body.game;
@@ -134,7 +140,7 @@ function startServer(options = {}) {
     return res.json({ ok: true, category: r.category, game: r.game || null, state: r.state });
   });
 
-  app.post('/api/studio/logic', (req, res) => {
+  app.post('/api/studio/logic', adminGuard, (req, res) => {
     const body = req.body || {};
     const game = body.game;
     if (!game) return res.status(400).json({ ok: false, error: '缺少 game' });
@@ -148,9 +154,9 @@ function startServer(options = {}) {
     return res.json({ ok: true, game: r.game, cfg: r.cfg, summary: r.summary, restarted, state: r.state });
   });
 
-  /* ------------------------------- 运行链路监控 ------------------------------- */
+  /* ------------------------------- 运行链路监控（仅管理员） ------------------------------- */
 
-  app.get('/api/ops', (req, res) => {
+  app.get('/api/ops', adminGuard, (req, res) => {
     const sum = manager.opsSummary();
     const up = updater.getStatus();
     const mem = process.memoryUsage();
@@ -210,6 +216,20 @@ function startServer(options = {}) {
   });
 
   /* ------------------------------- 管理员接口 ------------------------------- */
+
+  // 管理模式解锁：验证管理员令牌（UPDATE_TOKEN）；未设置时任意非空令牌视为本地开发模式。
+  // 校验结果统一用 200 + ok 字段返回，避免浏览器把「输错令牌」记成网络报错噪音。
+  app.post('/api/admin/login', (req, res) => {
+    const required = !!process.env.UPDATE_TOKEN;
+    const granted = !required || req.get('x-update-token') === process.env.UPDATE_TOKEN;
+    if (!granted) return res.json({ ok: false, error: '管理员令牌不正确' });
+    return res.json({
+      ok: true,
+      admin: true,
+      tokenRequired: required,
+      version: updater.getVersion(),
+    });
+  });
 
   app.post('/api/admin/update', adminGuard, async (req, res) => {
     const r = await updater.checkNow(true);
@@ -272,6 +292,8 @@ function startServer(options = {}) {
     const reply = (ack, data) => {
       if (typeof ack === 'function') ack(data);
     };
+    // 新连接立刻收到一份大厅统计（各游戏在线人数 + 可加入房间）
+    socket.emit('lobby-stats', manager.lobbySummary());
 
     socket.on('create-room', (payload, ack) => {
       const p = payload || {};
