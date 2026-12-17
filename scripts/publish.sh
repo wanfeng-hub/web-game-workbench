@@ -17,6 +17,13 @@ set -eu
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT"
 
+# 可选：自动加载仓库根目录 .env（已被 .gitignore 忽略；可放 PUBLIC_BASE_URL / UPDATE_TOKEN）
+if [ -f "$ROOT/.env" ]; then
+  set -a
+  . "$ROOT/.env"
+  set +a
+fi
+
 BRANCH="${BRANCH:-main}"
 BASE="${PUBLIC_BASE_URL:-}"
 WAIT_SEC="${WAIT_SEC:-90}"

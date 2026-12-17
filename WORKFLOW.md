@@ -128,6 +128,8 @@ GH_TOKEN=<PAT> sh scripts/github-setup.sh [owner/repo]
 
 仓库名使用小写连字符命名；必须 Public（Sealos 容器要能匿名 clone）。凭据不落盘到仓库：不要把 token 写进 remote URL、`.git/config`、`.env`（`.gitignore` 已忽略 `.env`）或任何被跟踪文件。本机可把 token 放在仓库之外的私有文件（如 `~/.workbuddy/secrets/github-token`，仅本人可读），每次通过 `GH_TOKEN="$(cat …)"` 注入。
 
+**本次执行记录（2026-12-17）**：连接器 403 且 `api.github.com` 经本机代理 502，因此改走浏览器通道在已登录的 GitHub 页面创建公开仓库 `wanfeng-hub/web-game-workbench`（Public，默认分支 `main`）。推送使用仓库级 SSH Deploy Key（带写权限；私钥 `~/.ssh/wb_workbench_ed25519` 只在本机、不入库；GitHub 添加 Deploy Key 需要一次 sudo 密码确认）。`git remote` 仍为无凭据地址 `git@github.com:wanfeng-hub/web-game-workbench.git`，`main` 已推送（首个提交 `d8108aa`）。仍可用 `scripts/github-setup.sh` 走 PAT 幂等重建/推送。
+
 ---
 
 ## 阶段 3 · Sealos 建立服务器
@@ -146,7 +148,21 @@ GH_TOKEN=<PAT> sh scripts/github-setup.sh [owner/repo]
 
 `scripts/start.sh` 幂等：有 `.git` 就 `fetch + reset --hard FETCH_HEAD`（失败回退磁盘现有版本），否则 `git clone --depth 1`；随后 `npm install --omit=dev`，导出 `AUTO_UPDATE=1 REPO_DIR=$APP_DIR`，`exec node server/index.js`（让 node 成为 PID 1，K8s 才能正确拉起/重启）。分支 / 仓库 / 目录都可用环境变量覆盖。
 
-取公网域名：地址文本会被 UI 截断，点旁边的「复制」按钮拿完整域名（曾把 `ofeqljtdcovk.sealoshzh.site` 误读成 `ofeqjtdcovk...`）。部署后将真实域名回填到本文件与 `README.md` 顶部。
+取公网域名：Sealos 桌面 UI 里地址文本会被列宽截断。最可靠的办法是应用详情页「导出 Yaml」，导出文件包含完整的 `Ingress.spec.rules[0].host`（也可点地址旁的复制图标）。部署后将真实域名回填到本文件与 `README.md` 顶部。
+
+**本次部署记录（2026-12-17）**：
+
+| 项 | 值 |
+| --- | --- |
+| 线上地址 | <https://qfrjpuzmewyx.sealoshzh.site> |
+| 区域 / 工作空间 | Hangzhou H（`hzh.sealos.run`）/ My Workspace |
+| 应用名 | `web-game-workbench`（Sealos 应用管理里显示 运行中、活跃 1） |
+| 部署方式 | 内置浏览器登录 Sealos 后在「应用管理 → 新建应用」用配置表单部署（等价参数见下表） |
+| 配置表单实际填写 | 应用名称 `web-game-workbench`；镜像 `node:22-bookworm`；端口 `3000` 开启公网访问；启动命令 `/bin/sh -c`；参数 `set -eu; rm -rf /app; git clone --depth 1 -b main https://github.com/wanfeng-hub/web-game-workbench.git /app; exec sh /app/scripts/start.sh`；资源 0.2C / 256M |
+| 环境变量 | `REPO_URL=https://github.com/wanfeng-hub/web-game-workbench.git`、`BRANCH=main`、`APP_DIR=/app`、`PORT=3000`、`AUTO_UPDATE=1`、`UPDATE_TOKEN=<已设置，保存在本机 .env；不写入仓库>` |
+| 线上验收 | `/health` 200 `{"ok":true,"version":"1.3.0-<commit>","autoUpdate":true}`；`/api/catalog` 5 种游戏；首页含两区；线上生成美术候选并采用成功；双人 Socket 建房 → 加入 → 准备 → 5 手井字棋判胜（两端快照完全一致）→ 再来一局成功；`/api/admin/reload` 无令牌 401、带令牌 200 |
+
+本机 `.env`（被 `.gitignore` 忽略）已保存 `PUBLIC_BASE_URL` 与 `UPDATE_TOKEN`，`scripts/publish.sh` 会自动加载；因此阶段 4 只需 `sh scripts/publish.sh` 即可推送并等线上切换。
 
 验收顺序：
 1. `GET <域名>/health` → `{"ok":true,...}`；
@@ -169,7 +185,7 @@ GH_TOKEN=<PAT> sh scripts/github-setup.sh [owner/repo]
 1. 拆需求 → 改本地代码（调参型需求可引导用户直接在创作区完成；新增可调项则扩展 `server/generator.js`、`server/studio.js`、`public/studio.js`；新增玩法按阶段 1A 加插件）。
 2. `npm test` 回归；涉及前端/布局时再跑 `node test/browser-e2e.js`；同步更新 `README.md` / `WORKFLOW.md` / 插件清单。
 3. 更新版本号与 `CHANGELOG.md`，`git add -A && git commit`。
-4. `GH_TOKEN=… PUBLIC_BASE_URL=https://<域名> sh scripts/publish.sh`（如线上设了 `UPDATE_TOKEN` 一并传入）。
+4. `sh scripts/publish.sh`（根目录 `.env` 已含 `PUBLIC_BASE_URL` / `UPDATE_TOKEN` 时直接执行；否则 `GH_TOKEN=… PUBLIC_BASE_URL=https://<域名> UPDATE_TOKEN=<令牌> sh scripts/publish.sh`）。
 5. 脚本推送 → `POST /api/admin/update` 触发立即检查 → 轮询 `GET /api/version` 直到线上 commit 等于本地 `HEAD`（最长 90s）。回报改动清单并提示「刷新网址即可」。
 6. `CHANGELOG.md` 记录本轮全部改动（含用户原话要点）。
 
@@ -207,7 +223,7 @@ push 到 GitHub main
 | `STUDIO_PERSIST` | 开 | 服务 | `0` 关闭持久化 |
 | `APP_DIR` | `/app` | `scripts/start.sh` | 代码目录 |
 | `GH_TOKEN` | — | `github-setup.sh` / `publish.sh` | GitHub PAT（只经环境变量） |
-| `PUBLIC_BASE_URL` | — | `publish.sh` | 线上地址；不设则只推送不校验 |
+| `PUBLIC_BASE_URL` | — | `publish.sh` | 线上地址（可由被忽略的根目录 `.env` 提供）；不设则只推送不校验 |
 | `WAIT_SEC` | `90` | `publish.sh` | 等待线上版本切换的秒数 |
 | `REPO_NAME` / `COMMIT_MSG` | `web-game-workbench` / `chore: publish web-game-workbench` | `github-setup.sh` | 默认仓库名 / 提交信息 |
 | `BROWSER_PATH` | 自动探测 Edge/Chrome | `test/browser-e2e.js` | 指定浏览器可执行文件 |

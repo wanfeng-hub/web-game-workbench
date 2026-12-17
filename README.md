@@ -2,6 +2,8 @@
 
 分享一个网址链接，好友点开即可联机游玩。打开根地址就是一体化集成页面，不设独立后台、不需要登录：
 
+**线上地址**：<https://qfrjpuzmewyx.sealoshzh.site>（Sealos 杭州 H · My Workspace；在其后加 `?room=CODE` 即邀请链接）
+
 - **01 匹配链接区**：游戏类型卡片（5 种玩法）→ 创建房间 / 快速匹配 / 6 位房号加入 → 复制 `?room=CODE` 分享链接 → 双方准备 → 对局 → 结算 → 再来一局；右侧（窄屏自动堆叠到下方）是「运行链路监控与调节」面板。
 - **02 游戏创作区**：底层逻辑（按游戏分页签的动态表单）、美术资源、音乐音效、特效氛围四层，全部支持 **生成候选 → 预览/试听 → 采用替换**，采用后实时广播到所有在线页面并持久化。
 
@@ -131,7 +133,7 @@ Socket.IO 事件（服务端 → 客户端）：`room`、`room-closed`、`game-o
 | `STUDIO_PERSIST` | 开启 | `0` 关闭持久化（测试用） |
 | `APP_DIR` | `/app`（容器） | `scripts/start.sh` 的代码目录 |
 
-`scripts/github-setup.sh` 与 `scripts/publish.sh` 使用的一次性变量：`GH_TOKEN`（GitHub PAT，只经环境变量与单次请求头传递，不写入仓库文件，remote 保持无凭据 https 地址）、`PUBLIC_BASE_URL`、`UPDATE_TOKEN`、`WAIT_SEC`。
+`scripts/github-setup.sh` 与 `scripts/publish.sh` 使用的一次性变量：`GH_TOKEN`（GitHub PAT，只经环境变量与单次请求头传递，不写入仓库文件，remote 保持无凭据 https 地址）、`PUBLIC_BASE_URL`、`UPDATE_TOKEN`、`WAIT_SEC`。`scripts/publish.sh` 会自动加载仓库根目录被忽略的 `.env`（可写入 `PUBLIC_BASE_URL` / `UPDATE_TOKEN`，例如线上部署用的 `.env`），因此日常发布只需 `sh scripts/publish.sh`。
 
 ## 测试与验收
 
@@ -144,11 +146,13 @@ Socket.IO 事件（服务端 → 客户端）：`room`、`room-closed`、`game-o
 # 1) 建公开仓库并推送（幂等；owner/repo 可省略，默认 <你的账号>/web-game-workbench）
 GH_TOKEN=<PAT> sh scripts/github-setup.sh [owner/repo]
 
-# 2) Sealos：按 sealos/app.yaml 部署（优先 Hangzhou H / Beijing A，容器端口 3000，开启公网访问）
-#    启动命令等价于：git clone 仓库 → sh scripts/start.sh（内部 npm install 并 exec node）
+# 2) Sealos：优先 Hangzhou H / Beijing A 区域、核对 workspace 与余额；按 sealos/app.yaml
+#    或 App Launchpad 表单部署（镜像 node:22-bookworm，容器端口 3000 开公网访问，启动命令见 app.yaml 注释）
 
 # 3) 日常发布：先 npm test + git commit，再一键推送并等待线上版本切换
-GH_TOKEN=<PAT> PUBLIC_BASE_URL=https://<你的域名> sh scripts/publish.sh
+#    .env 里已有 PUBLIC_BASE_URL / UPDATE_TOKEN 时直接执行；否则显式传入
+sh scripts/publish.sh
+# 或：GH_TOKEN=<PAT> PUBLIC_BASE_URL=https://<你的域名> UPDATE_TOKEN=<令牌> sh scripts/publish.sh
 ```
 
 自动更新链路：推代码到 GitHub `main` → 容器每 15s `git ls-remote` 发现新 commit → `git fetch + reset --hard`（`data/` 未跟踪不受影响）→ `public/*` 立即生效（刷新页面即见）、`package.json` 变化自动 `npm install`、`server/*` 变化优雅退出由 K8s 拉起新容器 → 前端轮询 `/api/version` 发现版本变化显示「新版本已就绪，点击刷新」。首次从旧版本升级需在 Sealos 应用管理里重启一次容器，之后全自动；也可在工作台链路面板点「立即检查更新」。

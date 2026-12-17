@@ -64,10 +64,18 @@
 - `npm test`：**1374 项断言全部通过**（插件契约、5 种引擎规则、生成器确定性、服务端 REST + 真实 Socket.IO 双人联机、断线重连、超时自动落子、管理员令牌、公告/暂停/解散、重启持久化与旧版扁平逻辑配置迁移到 `logic.gomoku`）。
 - `node test/browser-e2e.js`：**69 项断言全部通过，控制台零报错**；无头 Edge 覆盖桌面 1440 与移动端 390 无横向溢出、选卡联动、改底层逻辑（五子棋 13×13 / 4 连）、创建房间 → 第二客户端加入 → Canvas 落子四连判胜 → 结算特效 → 再来一局、离开、四类创作资源生成/试听/试放/采用、刷新后持久化、逻辑重置、音乐开关、移动端布局。
 
+### 阶段 2 / 3 · 上线记录（2026-12-17）
+
+- GitHub 公开仓库：`wanfeng-hub/web-game-workbench`（Public，`main`），经浏览器页面创建，用仓库级 SSH Deploy Key（写权限）推送；首个提交 `d8108aa`。
+- Sealos 部署：Hangzhou H / My Workspace，应用 `web-game-workbench` 运行中；镜像 `node:22-bookworm`，端口 3000 开公网访问，启动命令 `/bin/sh -c` + 内联 `git clone → exec sh /app/scripts/start.sh`，环境变量 `REPO_URL / BRANCH=main / APP_DIR=/app / PORT=3000 / AUTO_UPDATE=1 / UPDATE_TOKEN`。
+- **线上地址**：<https://qfrjpuzmewyx.sealoshzh.site>（`?room=CODE` 即邀请链接；管理员令牌存本机被忽略的 `.env`，未入库）。
+- 线上验收：`/health` 返回 `ok:true, version:1.3.0-d8108aa, autoUpdate:true`；`/api/catalog` 返回 5 种游戏；首页渲染两区；线上生成美术候选并采用成功；双人 Socket 联机（建房 → 加入 → 准备 → 井字棋 5 手判胜，两端快照一致 → 再来一局）全部通过；`/api/admin/reload` 无令牌 401、带线上令牌 200。
+- `scripts/publish.sh` 自动加载仓库根 `.env` 中的 `PUBLIC_BASE_URL` / `UPDATE_TOKEN`，日常发布收敛为 `sh scripts/publish.sh`。
+
 ### 阶段状态
 
 - [x] 阶段 0 需求布置（已确认）
 - [x] 阶段 1 基础版 + 多游戏插件框架 + 一体化集成页面（本地实现与验收完成）
-- [ ] 阶段 2 GitHub 公开仓库建仓与推送
-- [ ] 阶段 3 Sealos 部署上线并取得可分享网址
+- [x] 阶段 2 GitHub 公开仓库建仓与推送
+- [x] 阶段 3 Sealos 部署上线并取得可分享网址
 - [ ] 阶段 4 改进对话闭环首轮验证
