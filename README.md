@@ -95,7 +95,7 @@ CHANGELOG.md / WORKFLOW.md  迭代记录 / 可复用搭建与迭代工作流（�
 - 通用流程：`POST /api/studio/generate {kind, prompt?, count?, seed?}` 生成候选进入内存草稿池（上限 160 条 FIFO，不改正式配置）→ 前端展示缩略图/试听/标签 → `POST /api/studio/apply {category, id}` 采用（`category`：`art` / `music` 或 `bgm` / `sfx` / `fx`）→ `revision++` → 持久化 → `io.emit('studio-update', state)` 全站在线页面即时生效。
 - `POST /api/studio/reset {category?, game?}`：`category` 为 `art|music|sfx|fx|logic|all`，缺省 `all`；`logic` 带 `game` 只重置该游戏。
 - 生成完全本地确定性（FNV 哈希 + mulberry32 PRNG，同 seed 可复现），不依赖外部素材与 API Key。
-- 持久化：正式配置写入 `data/studio.json`（已被 `.gitignore` 忽略，自动更新 `git reset --hard` 不会清除）；`STUDIO_FILE` 可改路径，`STUDIO_PERSIST=0` 关闭。草稿池只在内存，服务重启后未采用候选失效，已采用配置不受影响。
+- 持久化：正式配置写入 `data/studio.json`（已被 `.gitignore` 忽略，自动更新不会清除）；`STUDIO_FILE` 可改路径，`STUDIO_PERSIST=0` 关闭。自动更新需要重启服务端时采用**容器内热交接**（关闭旧服务后在同一容器 spawn 新 node 进程，PID 1 常驻不退出，不触发 K8s 重建容器），因此 `data/` 在自动更新后仍然保留（1.6.1 起；旧版靠容器重启曾导致 `data/` 被清空）。草稿池只在内存，服务重启后未采用候选失效，已采用配置不受影响。若平台重建 Pod/容器（缩容、迁移等），可写层仍会丢失，重要数据请自行备份 `data/` 或为应用挂载持久卷。
 - 浏览器自动播放策略：`AudioContext` 在首次 `pointerdown` 时 `resume()`；配乐默认开启，静音偏好保存在 `localStorage.wb_music`。
 
 ### 第五层：💬 自由迭代（需求对话闭环）

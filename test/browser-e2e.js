@@ -422,7 +422,7 @@ class CDP {
     await sleep(600);
 
     step('桌面 1440 初始页面检查（管理模式）');
-    ok((await evaluate(`document.getElementById('versionBadge').textContent`)).indexOf('v1.6.0') === 0, '顶栏显示版本 v1.6.0');
+    ok((await evaluate(`document.getElementById('versionBadge').textContent`)).indexOf('v1.6.1') === 0, '顶栏显示版本 v1.6.1');
     inc(await evaluate(`document.getElementById('connText').textContent`), '已连接', 'Socket 连接状态显示已连接');
     ok((await evaluate(`document.getElementById('lobbyHome').classList.contains('hidden')`)) === false, '默认展示大厅');
     ok((await evaluate(`document.getElementById('roomView').classList.contains('hidden')`)) === true, '默认隐藏房间视图');

@@ -1,6 +1,6 @@
 {
   "name": "web-game-workbench",
-  "version": "1.6.0",
+  "version": "1.6.1",
   "private": true,
   "description": "网页联机游戏工作台：匹配链接区 + 游戏创作区，多游戏插件框架",
   "main": "server/index.js",

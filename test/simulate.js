@@ -800,7 +800,7 @@ async function testServer() {
     const health = await http.getJson('/health');
     eq(health.status, 200, '/health 返回 200');
     eq(health.body.ok, true, '/health ok=true');
-    inc(health.body.version, '1.6.0', '/health 版本为 1.6.0');
+    inc(health.body.version, '1.6.1', '/health 版本为 1.6.1');
     eq(health.body.autoUpdate, false, '测试实例关闭自动更新');
 
     const ver = await http.getJson('/api/version');

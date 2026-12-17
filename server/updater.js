@@ -5,7 +5,8 @@
  * 容器内（AUTO_UPDATE=1）每 15 秒轮询 git ls-remote：
  *  - 有新 commit → git fetch --depth 1 + reset --hard
  *  - package.json 变化 → 自动 npm install
- *  - server/* 变化 → 触发 onRestarting（优雅退出，由 K8s 拉起新容器）
+ *  - server/* 变化 → 触发 onRestarting 提示 + onRestart（容器内热交接重启，不退出 PID 1，
+ *    容器可写层保留 → data/ 里的创作区配置与自由迭代需求不会因自动更新丢失）
  *  - public/* 变化 → 无需重启，客户端轮询 /api/version 发现版本变化后提示刷新
  * data/ 在 .gitignore 中，git reset 不会清除用户创作区配置。
  */
@@ -211,7 +212,17 @@ async function checkNow(manual) {
         /* ignore */
       }
       if (enabled) {
-        const t = setTimeout(() => process.exit(0), 900);
+        const t = setTimeout(() => {
+          if (typeof opts.onRestart === 'function') {
+            try {
+              opts.onRestart(result);
+            } catch (e) {
+              process.exit(0);
+            }
+          } else {
+            process.exit(0);
+          }
+        }, 900);
         if (t.unref) t.unref();
       }
     }

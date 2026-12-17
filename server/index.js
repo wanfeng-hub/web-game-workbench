@@ -326,12 +326,67 @@ function startServer(options = {}) {
   manager.io = io;
   manager.configFor = (gameId) => studio.getLogic(gameId);
 
+  let infoRef = null;
+  let handingOff = false;
+  let activeChild = null;
+
+  // 容器内热交接重启：关闭旧服务释放端口 → 在同一容器里拉起新的 node 进程接手 →
+  // 父进程（PID 1）常驻不退出。这样 K8s 不会重建容器，可写层里的 data/（创作区配置、
+  // 自由迭代需求）在自动更新后依然保留；若子进程异常退出，父进程随之退出交给容器重启兜底。
+  function restartInPlace() {
+    if (handingOff || !infoRef) {
+      process.exit(0);
+      return;
+    }
+    handingOff = true;
+    const { spawn } = require('child_process');
+    const entry = path.join(__dirname, 'index.js');
+    const root = path.join(__dirname, '..');
+    Promise.resolve()
+      .then(() => infoRef.close())
+      .catch(() => {})
+      .then(() => new Promise((r) => setTimeout(r, 500)))
+      .then(() => {
+        const child = spawn(process.execPath, [entry], { cwd: root, env: process.env, stdio: 'inherit' });
+        activeChild = child;
+        child.on('error', (e) => {
+          console.error('[web-game-workbench] 热重启子进程启动失败：', e && e.message);
+          process.exit(1);
+        });
+        child.on('exit', (code, signal) => {
+          console.error(`[web-game-workbench] 热重启子进程退出（code=${code}, signal=${signal}），交由容器重启兜底`);
+          process.exit(code || 1);
+        });
+        // 父进程保持存活（持有事件循环但不监听端口）
+        setInterval(() => {}, 1 << 30);
+      });
+  }
+
+  function forwardSignal(sig) {
+    return () => {
+      if (activeChild && !activeChild.killed) {
+        try {
+          activeChild.kill(sig);
+        } catch (e) {
+          /* ignore */
+        }
+      }
+      process.exit(0);
+    };
+  }
+  process.on('SIGTERM', forwardSignal('SIGTERM'));
+  process.on('SIGINT', forwardSignal('SIGINT'));
+
   updater.init({
     dir: options.dir,
     enabled: options.autoUpdate,
     intervalMs: options.updatePollMs,
     onRestarting() {
       if (io) io.emit('server-restarting', { reason: '新版本服务端代码已就绪，服务正在自动重启' });
+    },
+    onRestart() {
+      if (options.autoUpdate) restartInPlace();
+      else process.exit(0);
     },
     onUpdated(r) {
       if (io) io.emit('version-updated', { version: r.version });
@@ -458,6 +513,7 @@ function startServer(options = {}) {
             setTimeout(finish, 1500).unref();
           }),
       };
+      infoRef = info;
       console.log(`[web-game-workbench] 服务已启动：${info.url}  版本 ${updater.getVersion()}`);
       resolve(info);
     });

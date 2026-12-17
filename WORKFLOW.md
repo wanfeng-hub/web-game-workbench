@@ -200,7 +200,8 @@ push 到 GitHub main
 发现新 commit → git fetch --depth 1 + reset --hard FETCH_HEAD（data/ 未跟踪不受影响）
   ├─ public/* 变化：立即生效，用户刷新页面即见新 UI
   ├─ package.json 变化：自动 npm install --omit=dev
-  └─ server/* 变化：广播 server-restarting → 优雅退出 → K8s 拉起新容器 → Socket.IO 自动重连
+  └─ server/* 变化：广播 server-restarting → 关闭旧服务 → 容器内热交接（spawn 新 node 进程接手，父进程 PID 1 常驻）→ Socket.IO 自动重连
+     （不退出容器，K8s 不重建 → 可写层 data/ 里的创作区配置与需求保留；子进程异常退出才交由容器重启兜底）
 前端每 20s 查 /api/version（管理员链路面板每 3s 轮询 /api/ops 也会发现）→ 版本变化 → 顶部「新版本已就绪，点击刷新」
 ```
 
