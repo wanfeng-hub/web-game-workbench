@@ -1,0 +1,73 @@
+# CHANGELOG
+
+本项目所有值得记录的改动都写在这里，每次线上发布对应一条版本记录（遵循 Keep a Changelog 风格，版本号 SemVer）。
+最新发布在最上方。
+
+## [1.3.0] - 2026-12-17
+
+### 阶段 0 · 需求清单（双方确认值）
+
+| 项目 | 确认结果 |
+| --- | --- |
+| 游戏类型 | 多游戏工作台，内置 5 种：五子棋、四子棋、井字棋、黑白棋、双人贪吃蛇 |
+| 单局人数 | 2 人 |
+| 胜负与规则 | 经典规则（N 连判胜；黑白棋夹击翻转、终局数子；贪吃蛇吃果生长、撞墙/撞身/迎头出局） |
+| 实时性 | 两类族并存：回合制（可选每手限时，超时自动落子）+ 实时制（服务端定时 tick） |
+| 房间机制 | 6 位房号（大写去易混字符）+ 快速匹配（只匹配同类型）+ 准备/开始 + 再来一局 |
+| 分享形态 | `?room=CODE` 房间链接，打开显示邀请横幅，填昵称自动加入；可一键复制 |
+| 视觉风格与移动端适配 | 深色科技感一体化页面；桌面 1440 与移动端 390 均无横向溢出 |
+| 断线重连策略 | 本机 `localStorage` token，默认 60 秒宽限期自动回座 |
+| 多游戏扩展 | 游戏插件契约（`server/games/<id>.js` 导出 def 并注册），房间/监控/创作区/前端自动适配 |
+| 创作区可调项 | 四层：底层逻辑（按游戏分桶）、美术资源、音乐音效、特效氛围；均为「生成候选 → 预览/试听 → 采用替换」，持久化到不入库的 `data/studio.json` |
+
+### 新增
+
+**01 匹配链接区**
+- 游戏类型卡片（5 张，族别徽章 + 规则摘要 + 当前规则联动），创建房间 / 快速匹配 / 房号加入 / `?room=CODE` 邀请链接 / 复制链接。
+- 服务端权威规则引擎：`GridGame` 通用网格（N 连、重力四子棋、黑白棋翻转变体）与实时双蛇引擎；非法/越界输入由服务端拒绝并回滚；结算不切换 `current`。
+- 回合制限时由服务端自动落子并广播 `turn-timeout`；实时制按插件 `tickMs` 推进并广播快照；旧定时器由 `turnSeq` 守卫防污染。
+- 断线重连（token 宽限期 60s）、再来一局双人同意、离开判负原因「对手离开了房间」、管理员暂停期间拒绝新建房间。
+- 运行链路监控与调节面板：代码源 → 运行容器 → 在线对局三段状态灯与指标；活跃房间列表（游戏名 · 玩家 · 规则摘要 · 手数）、游戏分布、内存/在线数每 3s 刷新；一键「立即检查更新 / 全员加载新版 / 暂停恢复 / 解散全部房间 / 全员公告」；`/api/admin/*` 支持 `UPDATE_TOKEN` 令牌保护。
+
+**02 游戏创作区**
+- 底层逻辑：按插件 `fields` schema 动态表单 + 预设按钮；`logic[gameId]` 分桶保存；修改后只热重开该游戏的等待中房间。
+- 美术资源：本地确定性生成程序化 SVG 壁纸（7 种风格 × 9 套调色板，1600×900），候选 4 张，采用后全站背景即时替换。
+- 音乐音效：生成式 32 步循环配乐（4 种音阶、低音铺底、BPM 可变，候选 3 首）与落子/吃果/胜利/失败音效（候选 4 套），支持 WebAudio 合成试听/试放；静音偏好持久化在 `localStorage.wb_music`。
+- 特效氛围：粒子方案（move/eat/win 的粒子数量、大小、速度、寿命、重力、形状 + 调色板 + 光环/震动/闪屏），候选 4 套；落子/吃果/取胜触发对应动效。
+- 通用机制：`POST /api/studio/generate|apply|reset|logic`；草稿池内存 Map 上限 160 条 FIFO；采用后 `revision++` → 写 `data/studio.json` → `studio-update` 广播全站在线页面。
+- 支持 `?tab=art|music|fx|logic` 直达创作区分页。
+
+**多游戏插件框架**
+- 注册表 `server/games/index.js`：`defs / getDef / catalog / sanitizeCfg / engineFor / DEFAULT_ID`；未知游戏返回「未知的游戏类型：…」。
+- 5 个内置插件：`gomoku`、`connect4`、`tictactoe`（内联 `commonTurnFields` 定义）、`reversi`、`snake`；覆盖回合制网格与实时对战两大家族。
+- 公共快照字段、两族调度、按游戏分桶的创作区逻辑与 ops 统计全部就绪；`WORKFLOW.md` 记录插件契约与新增玩法清单。
+
+**自更新与发布链路**
+- `server/updater.js`：容器内 `AUTO_UPDATE=1` 每 15s `git ls-remote` → `fetch --depth 1 + reset --hard` → `package.json` 变化自动 `npm install --omit=dev` → `server/*` 变化广播 `server-restarting` 后优雅退出；`public/*` 变化由前端轮询 `/api/version`（20s）与 `/api/ops`（3s）发现并弹出刷新横幅。
+- 静态资源响应带 `Cache-Control: no-cache, no-store, must-revalidate`。
+- 新增 `scripts/start.sh`（幂等 clone/fetch + 安装依赖 + `exec node`）、`Dockerfile`、`.dockerignore`、`sealos/app.yaml`、`scripts/github-setup.sh`、`scripts/publish.sh`。
+- 新增 `README.md`、`WORKFLOW.md`、`CHANGELOG.md`。
+- `package.json`：版本 `1.3.0`，`test` 脚本；devDependencies 增加 `socket.io-client`（联机测试用）。
+
+### 修复（开发期）
+
+- `server/games/index.js` 注册表引用了 `require('./snake')` 模块对象而非 `.def`，导致 `snake` 未注册。
+- 贪吃蛇橙蛇初始身体方向与蛇头朝向相反，首 tick 即撞自己；修正为蛇头最左、身体在右。
+- `joinRoom` 对局中房间先报「房间已满」而非「对局进行中，无法加入」；调整判断顺序。
+- `leave` 默认原因改为「对手离开了房间」，与结算副标题一致。
+- 前端 `updateTurnHint` 对等待中（尚无引擎快照）房间未显示等待提示；补齐 `waiting` 分支。
+- 新一局开始时结算浮层隐藏但「再来一局」按钮仍禁用；在 `renderRoom` 中复位按钮与提示。
+- 页面缺少 favicon 导致浏览器控制台 404；补充 data-URI favicon。
+
+### 验收
+
+- `npm test`：**1374 项断言全部通过**（插件契约、5 种引擎规则、生成器确定性、服务端 REST + 真实 Socket.IO 双人联机、断线重连、超时自动落子、管理员令牌、公告/暂停/解散、重启持久化与旧版扁平逻辑配置迁移到 `logic.gomoku`）。
+- `node test/browser-e2e.js`：**69 项断言全部通过，控制台零报错**；无头 Edge 覆盖桌面 1440 与移动端 390 无横向溢出、选卡联动、改底层逻辑（五子棋 13×13 / 4 连）、创建房间 → 第二客户端加入 → Canvas 落子四连判胜 → 结算特效 → 再来一局、离开、四类创作资源生成/试听/试放/采用、刷新后持久化、逻辑重置、音乐开关、移动端布局。
+
+### 阶段状态
+
+- [x] 阶段 0 需求布置（已确认）
+- [x] 阶段 1 基础版 + 多游戏插件框架 + 一体化集成页面（本地实现与验收完成）
+- [ ] 阶段 2 GitHub 公开仓库建仓与推送
+- [ ] 阶段 3 Sealos 部署上线并取得可分享网址
+- [ ] 阶段 4 改进对话闭环首轮验证

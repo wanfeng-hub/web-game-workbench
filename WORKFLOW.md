@@ -1,0 +1,228 @@
+# WORKFLOW · 搭建与迭代工作流（本仓库可复用手册）
+
+本文档把《网页联机游戏工作台 · 搭建与迭代工作流》落地为本仓库的可执行清单：阶段 0 → 4 每一步做什么、插件契约怎么扩展、线上如何做到「改完即上线，用户只需刷新网址」。
+
+**分工约定**：用户只做「布置需求 + 一次性授权 + 提改进方向」；建仓库、推代码、建服务器、改代码、回归测试、触发线上更新全部由助手完成。凭据只走环境变量（`GH_TOKEN` / `UPDATE_TOKEN`），绝不写入仓库文件。
+
+---
+
+## 阶段 0 · 需求布置（不可跳过）
+
+先让用户确认需求清单再写代码；用户不填的项给推荐值并说明理由。本仓库 v1.3.0 已确认的清单见 [CHANGELOG.md](./CHANGELOG.md#130---2026-12-17)。
+
+可直接复制的提示词：
+
+```
+我要做一个「分享链接即可联机游玩」的网页联机游戏。先别写代码，请按下面几项让我布置需求，
+我不填的项由你给出推荐值并说明理由，确认清单后再开工：
+游戏类型 / 单局人数 / 胜负与规则 / 实时性 / 房间机制 / 分享形态 / 视觉风格与移动端适配 /
+断线重连策略 / 后续是否扩展为多游戏工作台 / 创作区要开放哪些可调项。
+```
+
+产出：一份双方确认的需求清单（写入 `CHANGELOG.md` 或会话记录）。
+
+---
+
+## 阶段 1 · 基础版实现与验收
+
+技术栈固定：Node.js 22 + Express 4 + Socket.IO 4（服务端权威）；原生 Canvas + 响应式 CSS + WebAudio（无构建步骤）。
+
+必须能力：
+1. 服务端权威校验（落子/输入、回合控制、胜负判定全在服务端）。
+2. 房间：创建、6 位房号加入、快速匹配（只匹配同 `gameId`）、准备/开始、再来一局。
+3. 分享链接 `?room=CODE`：打开显示邀请横幅，填昵称后自动加入。
+4. 断线重连：`localStorage.wb_token`，默认 60 秒宽限期（`reconnectMs`）。
+5. 基础 UI：玩家列表、回合/倒计时提示、结算浮层、连接状态。
+6. 自更新就绪：`server/updater.js` + `scripts/start.sh` + `/api/version` + 前端刷新横幅。
+7. 一体化集成页面：01 匹配链接区（含运行链路监控与调节）+ 02 游戏创作区（底层逻辑 / 美术资源 / 音乐音效 / 特效氛围，均支持「生成候选 → 预览/试听 → 采用替换」）。
+8. 多游戏插件框架：新玩法只写 `server/games/<id>.js` 并注册，房间、匹配、断线重连、热更新、创作区逻辑表单、监控统计、前端渲染与输入全部自动适配。
+
+验收命令：
+
+```sh
+npm test                 # 端到端自测（1374 断言）
+npm start &              # 本地服务
+node test/browser-e2e.js # 可选：真无头浏览器 CDP 验收（69 断言、控制台零报错、1440/390 无横向溢出）
+```
+
+---
+
+## 插件契约（阶段 1A）
+
+### 1. 插件定义 `server/games/<id>.js`
+
+```js
+module.exports = {
+  id: 'connect4',                     // 唯一标识（房间 / 配置 / 统计 / 路由都用它）
+  name: '四子棋',
+  family: 'turn',                     // 'turn' 回合制 | 'realtime' 实时制
+  familyName: '回合制',
+  view: 'grid',                       // 前端渲染器类型：'grid' | 'snake'（可继续扩展）
+  tagline: '重力投放 · 四连获胜',
+  desc: '……',                        // 规则说明
+  tags: ['重力', '连子', '四连'],
+  seatNames: ['红方', '黄方'],        // 两个座位称呼
+  fields: [                           // 创作区底层逻辑表单 schema（驱动动态渲染）
+    { key: 'cols', label: '列数', type: 'select', options: [{ id: 7, name: '7' }] },
+    { key: 'winLength', label: '连子数（获胜所需）', type: 'select', options: [{ id: 4, name: '4 连' }] },
+  ],
+  presets: [{ id: 'classic', name: '经典 7×6 · 4 连', cfg: { cols: 7, rows: 6, winLength: 4, firstPlayer: 1, turnSeconds: 0 } }],
+  defaults: { cols: 7, rows: 6, winLength: 4, firstPlayer: 1, turnSeconds: 0 },
+  sanitize(input, base) { /* 纯函数：白名单收敛，非法/越界回退 base */ return out; },
+  describe(cfg) { /* 一句话规则摘要 */ return '7×6 下落式棋盘 · 4 连获胜 · 红方先手 · 不限时'; },
+  createEngine(cfg) { /* 返回引擎实例 */ return new GridGame({ ... }); },
+  tickMs(cfg) { /* 仅 realtime：每 tick 毫秒数 */ return 150; },
+};
+```
+
+注册：在 `server/games/index.js` 中引入并加入 `defs`；`sanitizeCfg / engineFor / catalog / getDef` 自动生效。`fields[].options` 的 `id` 保持与 `defaults` 同类型（数字或字符串），`sanitize` 要把值收敛回 options 白名单。
+
+### 2. 引擎契约
+
+引擎实例需实现：`move(player, mv)` 返回 `{ ok, error?, win?, draw?, passed? }`；`snapshot()` 返回深拷贝快照；网格类另有 `legalMoves(player)`。
+
+快照公共字段：`kind`、`cols`、`rows`、`size`（正方形时=边长，否则 0）、`current`、`winner`（0 未分 / 1 / 2 / 3 平局或双亡）、`moveCount`、`lastMove`、`winLine`、`firstPlayer`。结束时不切换 `current`（保持最后行动方）。
+
+- `kind: 'grid'` 追加：`winLength`、`gravity`、`board`（`board[y][x]`）、`variant: 'reversi'`、`counts`、`legal`、`passed`。
+- `kind: 'snake'` 追加：`snakes: [{ color, dir, dirName, nextDir, alive, score, body }]`、`food`、`wrap`、`speedMs`、`tickMs`、`eatSeq`、`lastEat`、`winnerReason`、`winType`。
+
+### 3. 两族在服务端的调度（`server/rooms.js`）
+
+- 每个房间保存 `turnSeq` 与状态守卫；tick 与计时器回调都要检查 `room.status === 'playing'` 且 `turnSeq` 未过期，防止旧定时器污染重开后的对局。
+- 回合制：`turnDeadline` + 每手限时（`turnSeconds>0`）到点由服务端自动落子并广播 `turn-timeout`。
+- 实时制：按 `tickMs(cfg)` 用 `setInterval` 推进引擎 `tick()` 并广播快照；`_clearTimers` 在重开/结束/解散时清理全部计时器。
+- 规则热更新：`applyLogic(gameId)` 只重开该 `gameId` 的「等待中」房间（`'*'` 为全部）；对局中的房间不打断。`POST /api/studio/reset {category:'logic', game}` 后同样调用 `applyLogic`。
+- 公共视图 `publicRoom()` 带 `gameId / gameName / family / view / summary`，`players[i].label = seatNames[i]`；未知游戏返回 `{ ok:false, error:'未知的游戏类型：…' }`。
+
+### 4. 前端如何自动适配
+
+- 选卡：`localStorage.wb_game` 记忆选中游戏；游戏卡片渲染 `name / 徽章 / 简介 / 当前规则摘要`。
+- 创作区底层逻辑：`#logicGameTabs`（游戏页签）+ `#logicFields`（按 `fields` schema 动态生成）+ `#logicPresets`（预设按钮）+ `#logicSummary`（`describe` 结果）；`select` 变更即 `POST /api/studio/logic {game, [key]: value}`。
+- 棋盘：按 `room.game.kind` 在 `drawBoard` 分发 `drawGrid` / `drawSnake`。`grid` 点击画布落子（交叉点取整；格子布局取 floor；`gravity` 只传 `{ x }`）；`snake` 用方向键/WASD/屏幕方向键 `#snakePad` 发 `{ dir }`。
+- 动效：按 `moveCount` 增量触发落子特效与 `move` 音效；蛇按 `eatSeq` 增量触发吃果特效与 `eat` 音效；`winner` 首次出现触发胜利/失败特效与音效。
+- 监控：`GET /api/ops` 带 `games:[{id,name,family,rooms}]`、活跃房间（游戏名 · 玩家 · 规则摘要 · 手数）、`chain.{source,runtime,live}` 三段链路；前端每 3s 轮询并支持 `/api/admin/*` 调节。
+
+### 5. 新增一种游戏类型（清单）
+
+1. 新建 `server/games/<id>.js`：导出 `def` + 引擎类（照抄 `snake.js` 或 `grid.js` 骨架）。回合制网格类优先复用 `GridGame`（`size/cols/rows/winLength/gravity/firstPlayer/variant`）。
+2. 在 `server/games/index.js` 的 `defs` 里注册；需要新 `view` 时在 `public/client.js` 的 `drawBoard`、输入处理处加分支，在 `public/index.html` / `public/style.css` 加对应提示或控件。
+3. 写单测：`test/simulate.js` 增加该引擎规则用例（非法输入、胜负、平局/重开）+ 房间双人链路用例。
+4. 跑 `npm test` → 起本地服务 → 无头浏览器验证选卡、建房、双人同步、结算、移动端。
+5. 更新 `README.md` 游戏表与 `CHANGELOG.md`，执行阶段 4 发布。
+
+---
+
+## 阶段 2 · GitHub 建立公开仓库（用户只授权一次）
+
+连接器 `github` 的 `create_repository / push_files` 在本账号下返回 `403 Resource not accessible by integration`（平台 App 权限限制，重连不改变），因此走 PAT 路径，且只需授权一次。
+
+用户唯一动作：提供一个具有 `repo` 权限的 GitHub Personal Access Token（classic PAT 勾选 `repo`，或 fine-grained 至少授予目标仓库/账号的 Contents + Administration 读写）。
+
+助手执行（幂等，可反复运行）：
+
+```sh
+GH_TOKEN=<PAT> sh scripts/github-setup.sh [owner/repo]
+```
+
+脚本行为：`GET /user` 校验身份 → `GET /repos/:owner/:repo` 判断存在（不存在则 `POST /user/repos` 建 **Public** 仓库；私有会自动切公开）→ 本地 `main` 提交 → 用单次请求头 `http.https://github.com/.extraheader` 携带凭据 `git push -u origin main` → remote 始终是干净的 `https://github.com/<owner>/<repo>.git` → 校验远端。支持 `COMMIT_MSG` 自定义提交信息，`GH_API/GH_WEB` 覆盖地址。
+
+仓库名使用小写连字符命名；必须 Public（Sealos 容器要能匿名 clone）。凭据不落盘到仓库：不要把 token 写进 remote URL、`.git/config`、`.env`（`.gitignore` 已忽略 `.env`）或任何被跟踪文件。本机可把 token 放在仓库之外的私有文件（如 `~/.workbuddy/secrets/github-token`，仅本人可读），每次通过 `GH_TOKEN="$(cat …)"` 注入。
+
+---
+
+## 阶段 3 · Sealos 建立服务器
+
+部署前核对：**区域 + workspace + 余额**。同账号在不同区域可能落在不同 workspace（新加坡显示 `Private Team`）；**避开已下线的 Singapore，优先 Hangzhou H / Beijing A**。
+
+部署参数（与 `sealos/app.yaml` 头部注释一致）：
+
+| 项 | 值 |
+| --- | --- |
+| 镜像 | `node:22-bookworm`（模板）或本地 Dockerfile 构建的镜像 |
+| 启动命令 | `sh -c 'set -eu; rm -rf /app; git clone --depth 1 -b "$BRANCH" "$REPO_URL" /app; exec sh /app/scripts/start.sh'` |
+| 容器端口 | `3000`，开启公网访问 |
+| 环境变量 | `REPO_URL=https://github.com/<owner>/<repo>.git`、`BRANCH=main`、`APP_DIR=/app`、`AUTO_UPDATE=1`、`PORT=3000`、`UPDATE_TOKEN=<可选>` |
+| 资源 | 请求 `50m / 51Mi`，上限 `500m / 512Mi`（约 0.2 元/天量级） |
+
+`scripts/start.sh` 幂等：有 `.git` 就 `fetch + reset --hard FETCH_HEAD`（失败回退磁盘现有版本），否则 `git clone --depth 1`；随后 `npm install --omit=dev`，导出 `AUTO_UPDATE=1 REPO_DIR=$APP_DIR`，`exec node server/index.js`（让 node 成为 PID 1，K8s 才能正确拉起/重启）。分支 / 仓库 / 目录都可用环境变量覆盖。
+
+取公网域名：地址文本会被 UI 截断，点旁边的「复制」按钮拿完整域名（曾把 `ofeqljtdcovk.sealoshzh.site` 误读成 `ofeqjtdcovk...`）。部署后将真实域名回填到本文件与 `README.md` 顶部。
+
+验收顺序：
+1. `GET <域名>/health` → `{"ok":true,...}`；
+2. 主页渲染出「01 匹配链接区」与「02 游戏创作区」；
+3. 创作区生成一张背景并采用 → 全站背景替换；
+4. 创建房间得到 `?room=XXXXXX` → 第二个浏览器/无痕窗口打开该链接 → 填昵称自动加入 → 双方准备 → 落子/转向实时同步 → 结算与再来一局；
+5. 工作台链路面板显示版本、在线数、活跃房间、游戏分布。
+
+---
+
+## 阶段 4 · 改进对话闭环
+
+用户格式：
+
+```
+改进：① 悔棋功能，需对手同意 ② 增加聊天框 ③ 背景换成水墨风，连珠改成 4 连
+```
+
+助手步骤：
+1. 拆需求 → 改本地代码（调参型需求可引导用户直接在创作区完成；新增可调项则扩展 `server/generator.js`、`server/studio.js`、`public/studio.js`；新增玩法按阶段 1A 加插件）。
+2. `npm test` 回归；涉及前端/布局时再跑 `node test/browser-e2e.js`；同步更新 `README.md` / `WORKFLOW.md` / 插件清单。
+3. 更新版本号与 `CHANGELOG.md`，`git add -A && git commit`。
+4. `GH_TOKEN=… PUBLIC_BASE_URL=https://<域名> sh scripts/publish.sh`（如线上设了 `UPDATE_TOKEN` 一并传入）。
+5. 脚本推送 → `POST /api/admin/update` 触发立即检查 → 轮询 `GET /api/version` 直到线上 commit 等于本地 `HEAD`（最长 90s）。回报改动清单并提示「刷新网址即可」。
+6. `CHANGELOG.md` 记录本轮全部改动（含用户原话要点）。
+
+自动更新链路：
+
+```
+push 到 GitHub main
+  ↓ 容器每 15s 轮询 git ls-remote（server/updater.js）
+发现新 commit → git fetch --depth 1 + reset --hard FETCH_HEAD（data/ 未跟踪不受影响）
+  ├─ public/* 变化：立即生效，用户刷新页面即见新 UI
+  ├─ package.json 变化：自动 npm install --omit=dev
+  └─ server/* 变化：广播 server-restarting → 优雅退出 → K8s 拉起新容器 → Socket.IO 自动重连
+前端每 20s 查 /api/version（链路面板每 3s 轮询也会发现）→ 版本变化 → 顶部「新版本已就绪，点击刷新」
+```
+
+- `scripts/publish.sh` 发现未提交改动会拒绝执行；`UPDATE_TOKEN` 与线上不一致时 `POST /api/admin/update` 返回 401，但容器 15s 轮询仍会自动更新，脚本继续等待 `/api/version` 匹配。
+- 首次从旧版本升级需在 Sealos 应用管理里重启一次容器，之后闭环全自动。
+- 静态资源响应带 `Cache-Control: no-cache, no-store, must-revalidate`，刷新必拿最新版本。
+- 用户对程序化美术不满意时：用图像生成能力产出更高质量素材，作为内置素材提交进仓库（或接入候选列表）再推送，不引入实时外部生成服务。
+
+---
+
+## 环境变量速查
+
+| 变量 | 默认 | 作用域 | 说明 |
+| --- | --- | --- | --- |
+| `PORT` | `3000` | 服务 | 监听端口 |
+| `AUTO_UPDATE` | 关（`scripts/start.sh` 默认 `1`） | 服务 | 开启在线自更新 |
+| `REPO_URL` | `origin` | 服务 / 启动脚本 | 公开仓库地址（无凭据） |
+| `BRANCH` | `main` | 服务 / 启动脚本 | 分支 |
+| `REPO_DIR` | 项目根 / `APP_DIR` | 服务 | 自更新工作目录 |
+| `UPDATE_POLL_MS` | `15000` | 服务 | 自更新轮询间隔 |
+| `UPDATE_TOKEN` | 空 | 服务 | 设置后 `/api/admin/*` 需 `x-update-token`；`publish.sh` 用同名变量 |
+| `STUDIO_FILE` | `data/studio.json` | 服务 | 创作区持久化文件 |
+| `STUDIO_PERSIST` | 开 | 服务 | `0` 关闭持久化 |
+| `APP_DIR` | `/app` | `scripts/start.sh` | 代码目录 |
+| `GH_TOKEN` | — | `github-setup.sh` / `publish.sh` | GitHub PAT（只经环境变量） |
+| `PUBLIC_BASE_URL` | — | `publish.sh` | 线上地址；不设则只推送不校验 |
+| `WAIT_SEC` | `90` | `publish.sh` | 等待线上版本切换的秒数 |
+| `REPO_NAME` / `COMMIT_MSG` | `web-game-workbench` / `chore: publish web-game-workbench` | `github-setup.sh` | 默认仓库名 / 提交信息 |
+| `BROWSER_PATH` | 自动探测 Edge/Chrome | `test/browser-e2e.js` | 指定浏览器可执行文件 |
+
+---
+
+## 排障速查
+
+| 现象 | 排查 |
+| --- | --- |
+| `/api/admin/*` 返回 401 | 线上设置了 `UPDATE_TOKEN`；在工作台链路面板填写管理员令牌，或脚本请求带上 `UPDATE_TOKEN` / `x-update-token` |
+| `publish.sh` 等待超时 | 看脚本打印的线上 `version/commit/updateCount/lastError`；确认线上 `AUTO_UPDATE=1`、容器能访问 GitHub、分支一致；首次从旧版本升级需在 Sealos 重启一次容器 |
+| 容器启动 CrashLoop | 检查 `REPO_URL` 是否为公开仓库地址（无 token）、仓库是否 Public、分支是否存在；查看容器日志中 `[start]` 与 `[web-game-workbench]` 输出 |
+| 断线后无法回到座位 | token 存在 `localStorage.wb_token`；超过宽限期（默认 60s）或房间已结束/被解散则需重新加入；确认内网穿透/网关未提前断开 WebSocket |
+| 刷新后仍是旧界面 | 静态资源已带 `no-cache`；仍可能被浏览器/网关缓存，强刷或看 `/api/version` 的 commit 是否已更新；服务端改动需要等容器重启完成 |
+| 创作区配置丢失 | `data/studio.json` 是否被误提交/被删除；`STUDIO_PERSIST=0` 时不持久化；容器被重建且未挂持久卷时 `data/` 会丢失 |
+| 浏览器验收失败 | 确认已安装 Edge/Chrome 或设置 `BROWSER_PATH`；确认 3000 端口未被占用（测试脚本会自选空闲端口启动服务）；截图在系统临时目录 `wb-shots` |
+| `github-setup.sh` 403 / 404 | 令牌缺 `repo` 权限，或目标 owner 非本人且无组织建仓权限；连接器建仓 403 属平台限制，直接用 PAT |

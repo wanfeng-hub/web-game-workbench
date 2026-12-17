@@ -1,0 +1,311 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <meta name="theme-color" content="#eef2f8">
+  <title>联机游戏工作台 · 匹配链接区 + 游戏创作区</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='16' fill='%232f6fed'/%3E%3Cpath d='M32 12 L52 32 L32 52 L12 32 Z' fill='%23ffffff'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <div id="bgLayer" aria-hidden="true"></div>
+  <canvas id="fxCanvas" aria-hidden="true"></canvas>
+  <div id="flashLayer" aria-hidden="true"></div>
+
+  <header class="topbar">
+    <div class="brand">
+      <span class="logo" aria-hidden="true">◈</span>
+      <span class="brand-name">联机游戏工作台</span>
+      <span class="brand-sub">分享链接 · 即点即玩</span>
+    </div>
+    <nav class="topnav" aria-label="页面导航">
+      <a href="#sec-lobby" class="navlink">01 匹配链接区</a>
+      <a href="#sec-studio" class="navlink">02 游戏创作区</a>
+    </nav>
+    <div class="top-actions">
+      <button id="musicToggle" class="btn btn-small" type="button" title="背景音乐开关">♪ 音乐 开</button>
+      <span id="connStatus" class="pill pill-warn"><i class="dot"></i><span id="connText">连接中…</span></span>
+      <span id="versionBadge" class="pill pill-mono" title="当前前端/服务端版本">v—</span>
+    </div>
+  </header>
+
+  <div id="announceBar" class="announce hidden" role="status"></div>
+  <div id="refreshBanner" class="refresh-banner hidden">
+    <span id="refreshText">✨ 新版本已就绪</span>
+    <button id="refreshBtn" class="btn btn-small btn-primary" type="button">点击刷新</button>
+  </div>
+  <div id="toastHost" class="toast-host" aria-live="polite"></div>
+
+  <main class="wrap">
+    <!-- ============================ 01 匹配链接区 ============================ -->
+    <section id="sec-lobby" class="section">
+      <div class="section-head">
+        <div class="section-head-left">
+          <span class="eyebrow">01</span>
+          <h2>匹配链接区</h2>
+        </div>
+        <p class="section-desc">选一种玩法 → 创建房间或快速匹配 → 复制邀请链接发给好友，好友点开即加入。落子校验、回合控制、胜负判定全部由服务端裁决。</p>
+      </div>
+
+      <div class="lobby-grid">
+        <div class="lobby-main">
+          <div id="inviteBanner" class="invite-banner hidden">
+            <div class="invite-info">
+              <strong>🎉 好友邀请你加入房间 <code id="inviteCode">------</code></strong>
+              <p>输入昵称即可入座；如果房间已开局或已满，会给出提示。</p>
+            </div>
+            <div class="invite-form">
+              <input id="inviteName" type="text" maxlength="12" placeholder="你的昵称" autocomplete="off">
+              <button id="inviteJoinBtn" class="btn btn-primary" type="button">加入房间</button>
+            </div>
+          </div>
+
+          <div id="lobbyHome">
+            <div class="card">
+              <div class="card-title-row">
+                <h3>选择游戏类型</h3>
+                <span class="hint">点击卡片切换玩法，当前规则与创作区逻辑页签同步</span>
+              </div>
+              <div id="gameCards" class="game-cards"></div>
+              <div class="current-rule"><span class="label">当前规则</span><span id="currentRule">—</span></div>
+            </div>
+
+            <div class="card">
+              <div class="card-title-row">
+                <h3>开始联机</h3>
+                <span class="hint">房间号为 6 位大写字母 / 数字</span>
+              </div>
+              <div class="form-row">
+                <label for="nickname">昵称</label>
+                <input id="nickname" type="text" maxlength="12" placeholder="给自己起个名字" autocomplete="off">
+              </div>
+              <div class="btn-row">
+                <button id="createRoomBtn" class="btn btn-primary" type="button">创建房间</button>
+                <button id="quickMatchBtn" class="btn" type="button">快速匹配</button>
+              </div>
+              <div class="join-row">
+                <input id="joinCodeInput" type="text" maxlength="6" placeholder="输入 6 位房间号" autocomplete="off">
+                <button id="joinRoomBtn" class="btn" type="button">加入房间</button>
+              </div>
+              <p class="hint">快速匹配只会匹配同一游戏类型、且还在等待对手的房间；找不到就自动为你新建一间。</p>
+            </div>
+          </div>
+
+          <div id="roomView" class="room-view hidden">
+            <div class="card room-head">
+              <div class="room-head-left">
+                <span id="roomGameTag" class="badge badge-game">—</span>
+                <span class="room-code">房间 <code id="roomCode">------</code></span>
+                <span id="roomStatusTag" class="pill">等待中</span>
+              </div>
+              <div class="room-head-actions">
+                <button id="copyLinkBtn" class="btn btn-small" type="button">🔗 复制邀请链接</button>
+                <button id="leaveRoomBtn" class="btn btn-small btn-ghost" type="button">离开房间</button>
+              </div>
+            </div>
+
+            <div class="card room-body">
+              <div id="playersList" class="players-list"></div>
+              <div id="roomRule" class="room-rule">—</div>
+              <div id="turnHint" class="turn-hint">—</div>
+
+              <div id="boardWrap" class="board-wrap">
+                <canvas id="board" width="600" height="600"></canvas>
+                <div id="resultOverlay" class="result-overlay hidden">
+                  <div class="result-card">
+                    <span class="result-kicker">对局结束</span>
+                    <h3 id="resultTitle">—</h3>
+                    <p id="resultSub">—</p>
+                    <div class="btn-row center">
+                      <button id="rematchBtn" class="btn btn-primary" type="button">再来一局</button>
+                      <button id="leaveAfterBtn" class="btn" type="button">返回大厅</button>
+                    </div>
+                    <p id="rematchNote" class="hint center"></p>
+                  </div>
+                </div>
+              </div>
+
+              <div id="snakePad" class="snake-pad hidden">
+                <button class="pad-btn up" data-dir="up" type="button" aria-label="向上">▲</button>
+                <button class="pad-btn left" data-dir="left" type="button" aria-label="向左">◀</button>
+                <button class="pad-btn down" data-dir="down" type="button" aria-label="向下">▼</button>
+                <button class="pad-btn right" data-dir="right" type="button" aria-label="向右">▶</button>
+              </div>
+              <p id="controlHint" class="control-hint">—</p>
+
+              <div id="roomActionRow" class="btn-row center">
+                <button id="readyBtn" class="btn btn-primary" type="button">准备</button>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- 运行链路监控与调节 -->
+        <aside id="opsPanel" class="ops-panel card">
+          <div class="card-title-row">
+            <h3>运行链路监控</h3>
+            <span id="opsUpdated" class="hint">每 3 秒刷新</span>
+          </div>
+          <div id="opsChain" class="chain">
+            <div class="chain-node" data-node="source">
+              <div class="chain-node-top"><i class="dot"></i><strong>代码源</strong></div>
+              <div class="chain-node-meta" id="chainSource">—</div>
+            </div>
+            <div class="chain-arrow">→</div>
+            <div class="chain-node" data-node="runtime">
+              <div class="chain-node-top"><i class="dot"></i><strong>运行容器</strong></div>
+              <div class="chain-node-meta" id="chainRuntime">—</div>
+            </div>
+            <div class="chain-arrow">→</div>
+            <div class="chain-node" data-node="live">
+              <div class="chain-node-top"><i class="dot"></i><strong>在线对局</strong></div>
+              <div class="chain-node-meta" id="chainLive">—</div>
+            </div>
+          </div>
+
+          <div id="opsStats" class="ops-stats"></div>
+
+          <div class="ops-sub">
+            <h4>活跃房间 <span id="opsRoomsCount" class="hint"></span></h4>
+            <div id="opsRooms" class="ops-rooms"></div>
+          </div>
+          <div class="ops-sub">
+            <h4>游戏分布</h4>
+            <div id="opsDist" class="ops-dist"></div>
+          </div>
+
+          <div class="ops-sub">
+            <h4>链路调节</h4>
+            <div class="admin-token-row">
+              <input id="adminToken" type="text" placeholder="管理令牌（服务端未设 UPDATE_TOKEN 可留空）" autocomplete="off">
+            </div>
+            <div class="ops-actions">
+              <button id="btnCheckUpdate" class="btn btn-small" type="button">⟳ 立即检查更新</button>
+              <button id="btnForceReload" class="btn btn-small" type="button">全员加载新版</button>
+              <button id="btnTogglePause" class="btn btn-small" type="button">暂停新对局</button>
+              <button id="btnDissolve" class="btn btn-small btn-danger" type="button">解散全部房间</button>
+            </div>
+            <div class="announce-row">
+              <input id="announceInput" type="text" maxlength="200" placeholder="输入全员公告…" autocomplete="off">
+              <button id="btnAnnounce" class="btn btn-small" type="button">发送公告</button>
+            </div>
+            <div id="lastTimeout" class="hint"></div>
+          </div>
+        </aside>
+      </div>
+    </section>
+
+    <!-- ============================ 02 游戏创作区 ============================ -->
+    <section id="sec-studio" class="section">
+      <div class="section-head">
+        <div class="section-head-left">
+          <span class="eyebrow">02</span>
+          <h2>游戏创作区</h2>
+        </div>
+        <p class="section-desc">底层逻辑按游戏分别调参，美术资源、音乐音效、特效氛围全站共享。每层都遵循「生成候选 → 预览/试听 → 采用替换」，采用后所有在线玩家即时生效并持久化。</p>
+      </div>
+
+      <div class="card studio-card">
+        <div class="studio-tabs" id="studioTabs" role="tablist">
+          <button class="studio-tab active" data-tab="logic" type="button" role="tab">底层逻辑</button>
+          <button class="studio-tab" data-tab="art" type="button" role="tab">美术资源</button>
+          <button class="studio-tab" data-tab="music" type="button" role="tab">音乐音效</button>
+          <button class="studio-tab" data-tab="fx" type="button" role="tab">特效氛围</button>
+          <span class="spacer"></span>
+          <span class="studio-rev hint" id="studioRev">rev —</span>
+        </div>
+
+        <!-- 底层逻辑 -->
+        <div class="studio-panel active" id="panel-logic">
+          <div class="logic-tabs" id="logicGameTabs"></div>
+          <div id="logicFields" class="logic-fields"></div>
+          <div class="logic-presets-wrap">
+            <span class="label">预设</span>
+            <div id="logicPresets" class="logic-presets"></div>
+          </div>
+          <div class="panel-actions">
+            <span id="logicSummary" class="hint"></span>
+            <span class="spacer"></span>
+            <button id="logicResetBtn" class="btn btn-small" type="button">重置当前游戏参数</button>
+          </div>
+        </div>
+
+        <!-- 美术资源 -->
+        <div class="studio-panel" id="panel-art">
+          <div class="layer-head">
+            <h3>美术资源 · 背景壁纸</h3>
+            <p>程序化 SVG 壁纸，应用到全站页面背景（回合制棋盘与贪吃蛇场景共用），并驱动界面强调色。</p>
+          </div>
+          <div class="current-box" id="artCurrent">当前：—</div>
+          <div class="btn-row">
+            <button id="artGenBtn" class="btn btn-primary" type="button">生成候选</button>
+            <button id="artResetBtn" class="btn" type="button">重置为默认</button>
+            <span id="artMsg" class="hint"></span>
+          </div>
+          <div id="artCandidates" class="cand-grid"></div>
+        </div>
+
+        <!-- 音乐音效 -->
+        <div class="studio-panel" id="panel-music">
+          <div class="layer-block">
+            <div class="layer-head">
+              <h3>背景音乐（BGM）</h3>
+              <p>生成式编曲（WebAudio 合成，循环播放），采用后全站所有在线页面立即切换配乐。</p>
+            </div>
+            <div class="current-box" id="bgmCurrent">当前：—</div>
+            <div class="btn-row">
+              <button id="bgmGenBtn" class="btn btn-primary" type="button">生成候选</button>
+              <button id="bgmStopBtn" class="btn btn-small" type="button">停止试听</button>
+              <button id="bgmResetBtn" class="btn" type="button">重置配乐</button>
+              <span id="bgmMsg" class="hint"></span>
+            </div>
+            <div id="bgmCandidates" class="cand-grid"></div>
+          </div>
+          <div class="layer-block">
+            <div class="layer-head">
+              <h3>音效</h3>
+              <p>落子 / 吃果实 / 获胜都会触发音效；生成候选后可逐个试听再采用。</p>
+            </div>
+            <div class="current-box" id="sfxCurrent">当前：—</div>
+            <div class="btn-row">
+              <button id="sfxGenBtn" class="btn btn-primary" type="button">生成候选</button>
+              <button id="sfxResetBtn" class="btn" type="button">重置音效</button>
+              <span id="sfxMsg" class="hint"></span>
+            </div>
+            <div id="sfxCandidates" class="cand-list"></div>
+          </div>
+        </div>
+
+        <!-- 特效氛围 -->
+        <div class="studio-panel" id="panel-fx">
+          <div class="layer-head">
+            <h3>特效氛围</h3>
+            <p>落子 / 吃果实粒子、取胜庆典与光效、震动与闪光参数，整套方案一键切换。</p>
+          </div>
+          <div class="current-box" id="fxCurrent">当前：—</div>
+          <div class="btn-row">
+            <button id="fxGenBtn" class="btn btn-primary" type="button">生成候选</button>
+            <button id="fxResetBtn" class="btn" type="button">重置为默认</button>
+            <span id="fxMsg" class="hint"></span>
+          </div>
+          <div id="fxCandidates" class="cand-grid"></div>
+        </div>
+
+        <div class="studio-footer">
+          <span class="hint">正式配置持久化在服务端 data/studio.json（不入库），自动更新不会覆盖；草稿池在服务重启后失效，已采用配置不受影响。</span>
+          <button id="resetAllStudio" class="btn btn-small btn-danger" type="button">重置全部创作配置</button>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="footer">
+    <span>联机游戏工作台 · 多游戏插件框架 · 服务端权威 · 改完即上线</span>
+  </footer>
+
+  <script src="/socket.io/socket.io.js"></script>
+  <script src="/studio.js"></script>
+  <script src="/client.js"></script>
+</body>
+</html>

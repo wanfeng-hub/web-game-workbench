@@ -1,0 +1,328 @@
+'use strict';
+
+/**
+ * 实时对战引擎：双人贪吃蛇
+ * 服务端定时 tick 广播快照；玩家只发送转向意图（不能掉头）。
+ */
+
+const DIRS = {
+  up: { x: 0, y: -1 },
+  down: { x: 0, y: 1 },
+  left: { x: -1, y: 0 },
+  right: { x: 1, y: 0 },
+};
+
+const DIR_NAMES = { '0,-1': 'up', '0,1': 'down', '-1,0': 'left', '1,0': 'right' };
+
+const SEATS = ['青蛇', '橙蛇'];
+const REASONS = { wall: '撞墙出局', self: '撞到自己', body: '撞上对手', headon: '迎头相撞' };
+
+function mulberry32(a) {
+  return function () {
+    a |= 0;
+    a = (a + 0x6d2b79f5) | 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+function normDir(d) {
+  if (!d) return null;
+  if (typeof d === 'string') {
+    const key = d.toLowerCase();
+    if (DIRS[key]) return { ...DIRS[key] };
+    const parts = key.split(',').map(Number);
+    if (parts.length === 2) return normDir({ x: parts[0], y: parts[1] });
+    return null;
+  }
+  const x = Number(d.x);
+  const y = Number(d.y);
+  if ((x === 0 || x === 1 || x === -1) && (y === 0 || y === 1 || y === -1) && Math.abs(x) + Math.abs(y) === 1) {
+    return { x, y };
+  }
+  return null;
+}
+
+class SnakeGame {
+  constructor(cfg = {}) {
+    this.kind = 'snake';
+    const size = Math.max(9, Math.min(31, Number(cfg.size) || 19));
+    this.cols = size;
+    this.rows = size;
+    this.size = size;
+    this.wrap = cfg.wrap ? 1 : 0;
+    this.speedMs = Number(cfg.speedMs) || 150;
+    this.tickMs = this.speedMs;
+    const seed = Number.isFinite(Number(cfg.rngSeed)) ? Number(cfg.rngSeed) : ((Date.now() & 0x7fffffff) ^ Math.floor(Math.random() * 1e9));
+    this._rng = mulberry32(seed);
+    const mid = Math.floor(this.rows / 2);
+    const len = Math.max(2, Math.min(3, Math.floor(this.cols / 4)));
+    const b1 = [];
+    for (let i = len; i >= 0; i--) b1.push({ x: i, y: mid });
+    const b2 = [];
+    // 橙蛇朝左：蛇头在最左，身体向右延伸
+    for (let i = 0; i <= len; i++) b2.push({ x: this.cols - 1 - len + i, y: mid });
+    this.snakes = [
+      { color: 'cyan', dir: { x: 1, y: 0 }, nextDir: { x: 1, y: 0 }, alive: true, score: 0, body: b1 },
+      { color: 'orange', dir: { x: -1, y: 0 }, nextDir: { x: -1, y: 0 }, alive: true, score: 0, body: b2 },
+    ];
+    this.food = null;
+    this._spawnFood();
+    this.current = 0;
+    this.firstPlayer = 0;
+    this.winner = 0;
+    this.winnerReason = '';
+    this.winLine = [];
+    this.lastMove = null;
+    this.moveCount = 0;
+    this.eatSeq = 0;
+    this.lastEat = null;
+    this.winType = null;
+  }
+
+  _occupied() {
+    const set = new Set();
+    for (const s of this.snakes) for (const c of s.body) set.add(c.x + ',' + c.y);
+    return set;
+  }
+
+  _spawnFood() {
+    const occ = this._occupied();
+    const free = [];
+    for (let y = 0; y < this.rows; y++) {
+      for (let x = 0; x < this.cols; x++) {
+        if (!occ.has(x + ',' + y)) free.push({ x, y });
+      }
+    }
+    if (!free.length) {
+      this.food = null;
+      return;
+    }
+    this.food = free[Math.floor(this._rng() * free.length)];
+  }
+
+  _wrapCell(x, y) {
+    if (this.wrap) {
+      return { x: ((x % this.cols) + this.cols) % this.cols, y: ((y % this.rows) + this.rows) % this.rows, out: false };
+    }
+    const out = x < 0 || y < 0 || x >= this.cols || y >= this.rows;
+    return { x, y, out };
+  }
+
+  move(player, mv) {
+    if (this.winner) return { ok: false, error: '对局已结束' };
+    const idx = player === 1 ? 0 : player === 2 ? 1 : -1;
+    if (idx < 0) return { ok: false, error: '无效的玩家' };
+    const s = this.snakes[idx];
+    if (!s.alive) return { ok: false, error: '你的蛇已出局' };
+    const dir = normDir(mv && (mv.dir !== undefined ? mv.dir : mv));
+    if (!dir) return { ok: false, error: '无效的方向' };
+    if (dir.x === -s.dir.x && dir.y === -s.dir.y) return { ok: false, error: '不能直接掉头' };
+    s.nextDir = dir;
+    return { ok: true, dir };
+  }
+
+  tick() {
+    if (this.winner) return { ok: false, error: '对局已结束' };
+    this.moveCount++;
+    const snakes = this.snakes;
+    const deaths = [null, null];
+
+    // 1) 应用方向
+    for (const s of snakes) {
+      if (!s.alive) continue;
+      if (!(s.nextDir.x === -s.dir.x && s.nextDir.y === -s.dir.y)) s.dir = { ...s.nextDir };
+    }
+
+    // 2) 计算新蛇头 + 撞墙
+    const heads = [null, null];
+    for (let i = 0; i < 2; i++) {
+      const s = snakes[i];
+      if (!s.alive) continue;
+      const head = s.body[0];
+      const cell = this._wrapCell(head.x + s.dir.x, head.y + s.dir.y);
+      if (cell.out) {
+        deaths[i] = 'wall';
+      } else {
+        heads[i] = { x: cell.x, y: cell.y };
+      }
+    }
+
+    // 3) 蛇头相撞
+    if (heads[0] && heads[1] && heads[0].x === heads[1].x && heads[0].y === heads[1].y) {
+      deaths[0] = deaths[0] || 'headon';
+      deaths[1] = deaths[1] || 'headon';
+    }
+
+    // 4) 撞身体（自己或对手，尾格在下一步会移开，不算碰撞）
+    const bodyHas = (si, cell) => {
+      const b = snakes[si].body;
+      const limit = snakes[si].alive && !deaths[si] ? b.length - 1 : b.length;
+      for (let k = 0; k < limit; k++) {
+        if (b[k].x === cell.x && b[k].y === cell.y) return true;
+      }
+      return false;
+    };
+    for (let i = 0; i < 2; i++) {
+      if (!heads[i] || deaths[i]) continue;
+      if (bodyHas(i, heads[i])) {
+        deaths[i] = 'self';
+        continue;
+      }
+      const j = 1 - i;
+      if (snakes[j].alive && heads[j] && bodyHas(j, heads[i])) deaths[i] = 'body';
+    }
+
+    // 5) 应用移动与进食
+    let ate = false;
+    for (let i = 0; i < 2; i++) {
+      const s = snakes[i];
+      if (!s.alive) continue;
+      if (deaths[i]) {
+        s.alive = false;
+        continue;
+      }
+      const nh = heads[i];
+      const eat = this.food && nh.x === this.food.x && nh.y === this.food.y;
+      s.body.unshift(nh);
+      if (eat) {
+        s.score++;
+        this.eatSeq++;
+        this.lastEat = { player: i + 1, x: nh.x, y: nh.y, score: s.score, seq: this.eatSeq };
+        ate = true;
+      } else {
+        s.body.pop();
+      }
+    }
+    if (ate) this._spawnFood();
+
+    // 6) 判定
+    const alive0 = snakes[0].alive;
+    const alive1 = snakes[1].alive;
+    if (!alive0 && !alive1) {
+      this.winner = 3;
+      this.winType = deaths[0] === 'headon' && deaths[1] === 'headon' ? 'headon' : 'both';
+      this.winnerReason = this.winType === 'headon' ? '迎头相撞 · 双方同时出局' : '双方同时出局 · 平局';
+      this.current = 0;
+    } else if (!alive0 || !alive1) {
+      const deadIdx = alive0 ? 1 : 0;
+      const winIdx = 1 - deadIdx;
+      this.winner = winIdx + 1;
+      this.winType = deaths[deadIdx] || 'wall';
+      this.winnerReason = `${SEATS[winIdx]}获胜 · ${SEATS[deadIdx]}${REASONS[this.winType] || '出局'}`;
+      this.current = 0;
+    }
+    return { ok: true, winner: this.winner };
+  }
+
+  snapshot() {
+    return {
+      kind: 'snake',
+      cols: this.cols,
+      rows: this.rows,
+      size: this.size,
+      current: this.current,
+      firstPlayer: this.firstPlayer,
+      winner: this.winner,
+      winnerReason: this.winnerReason,
+      winType: this.winType,
+      moveCount: this.moveCount,
+      lastMove: null,
+      winLine: [],
+      wrap: this.wrap,
+      speedMs: this.speedMs,
+      tickMs: this.tickMs,
+      eatSeq: this.eatSeq,
+      lastEat: this.lastEat ? { ...this.lastEat } : null,
+      food: this.food ? { x: this.food.x, y: this.food.y } : null,
+      snakes: this.snakes.map((s) => ({
+        color: s.color,
+        dir: { x: s.dir.x, y: s.dir.y },
+        dirName: DIR_NAMES[s.dir.x + ',' + s.dir.y] || '',
+        nextDir: { x: s.nextDir.x, y: s.nextDir.y },
+        alive: s.alive,
+        score: s.score,
+        body: s.body.map((c) => ({ x: c.x, y: c.y })),
+      })),
+    };
+  }
+}
+
+const def = {
+  id: 'snake',
+  name: '双人贪吃蛇',
+  family: 'realtime',
+  familyName: '实时对战',
+  view: 'snake',
+  tagline: '实时 tick · 吃果生长 · 活到最后',
+  desc: '两条蛇在同一张棋盘上实时游走，吃果实变长；撞墙、撞到自己或撞上对手即出局，活到最后的一方获胜。',
+  tags: ['实时', '反应', '双人'],
+  seatNames: ['青蛇', '橙蛇'],
+  fields: [
+    {
+      key: 'size',
+      label: '棋盘尺寸',
+      type: 'select',
+      options: [
+        { id: 13, name: '13 × 13（紧凑）' },
+        { id: 17, name: '17 × 17（标准）' },
+        { id: 19, name: '19 × 19（经典）' },
+        { id: 21, name: '21 × 21（宽阔）' },
+      ],
+    },
+    {
+      key: 'speedMs',
+      label: '推进节奏（每步毫秒）',
+      type: 'select',
+      options: [
+        { id: 100, name: '100ms · 极速' },
+        { id: 130, name: '130ms · 偏快' },
+        { id: 150, name: '150ms · 标准' },
+        { id: 200, name: '200ms · 休闲' },
+        { id: 260, name: '260ms · 慢速' },
+      ],
+    },
+    {
+      key: 'wrap',
+      label: '边界规则',
+      type: 'select',
+      options: [
+        { id: 0, name: '撞墙出局（经典）' },
+        { id: 1, name: '穿墙模式（环绕）' },
+      ],
+    },
+  ],
+  presets: [
+    { id: 'classic', name: '经典 19×19 · 150ms · 撞墙', cfg: { size: 19, speedMs: 150, wrap: 0 } },
+    { id: 'fast', name: '极速 17×17 · 100ms · 撞墙', cfg: { size: 17, speedMs: 100, wrap: 0 } },
+    { id: 'wrap', name: '穿墙 19×19 · 160ms · 环绕', cfg: { size: 19, speedMs: 160, wrap: 1 } },
+    { id: 'chill', name: '休闲 21×21 · 220ms · 穿墙', cfg: { size: 21, speedMs: 220, wrap: 1 } },
+  ],
+  defaults: { size: 19, speedMs: 150, wrap: 0 },
+  sanitize(input, base) {
+    const b = { ...def.defaults, ...(base && typeof base === 'object' ? base : {}) };
+    const src = input && typeof input === 'object' ? input : {};
+    const sizes = [13, 17, 19, 21];
+    const speeds = [100, 130, 150, 160, 200, 220, 260];
+    const size = Number(src.size);
+    const speedMs = Number(src.speedMs);
+    const wrap = Number(src.wrap);
+    return {
+      size: sizes.includes(size) ? size : b.size,
+      speedMs: speeds.includes(speedMs) ? speedMs : b.speedMs,
+      wrap: wrap === 0 ? 0 : wrap === 1 ? 1 : b.wrap ? 1 : 0,
+    };
+  },
+  describe(cfg) {
+    return `${cfg.size}×${cfg.size} 棋盘 · ${cfg.speedMs}ms/步 · ${cfg.wrap ? '可穿墙环绕' : '撞墙出局'} · 吃果生长`;
+  },
+  createEngine(cfg) {
+    return new SnakeGame(cfg);
+  },
+  tickMs(cfg) {
+    return Number(cfg.speedMs) || 150;
+  },
+};
+
+module.exports = { SnakeGame, def, normDir };

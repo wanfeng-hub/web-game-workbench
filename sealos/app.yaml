@@ -1,0 +1,198 @@
+# 网页联机游戏工作台 · Sealos 部署配置（App Launchpad / Template 契约）
+#
+# 方式 A（推荐）：把整个文件提交给 Sealos 模板部署（Template CR + Deployment/Service/Ingress/App）。
+# 方式 B（手动在 App Launchpad 填表）时对应参数：
+#   镜像          node:22-bookworm
+#   启动命令      sh -c 'set -eu; rm -rf /app; git clone --depth 1 -b "$BRANCH" "$REPO_URL" /app; exec sh /app/scripts/start.sh'
+#   容器端口      3000（开启公网访问）
+#   环境变量      REPO_URL=https://github.com/<owner>/<repo>.git   BRANCH=main   APP_DIR=/app
+#                 AUTO_UPDATE=1   PORT=3000   UPDATE_TOKEN=<可选：设置后 /api/admin/* 需 x-update-token>
+#   资源          请求 50m / 51Mi，上限 500m / 512Mi
+#   地区          优先 Hangzhou H / Beijing A（避开已下线的 Singapore）
+#
+# 部署后：打开公网域名 → /health 返回 {"ok":true,...} → 工作台两区可用 → 复制 ?room=CODE 链接即可联机。
+# 启动时克隆的是公开仓库（无凭据）；运行期由 server/updater.js 每 15s 轮询 git ls-remote 自动更新。
+apiVersion: app.sealos.io/v1
+kind: Template
+metadata:
+  name: web-game-workbench
+spec:
+  title: '网页联机游戏工作台'
+  url: ''
+  gitRepo: ''
+  author: 'web-game-workbench'
+  description: '分享链接即可联机游玩的网页游戏工作台：匹配链接区 + 游戏创作区，内置 5 种游戏引擎与多游戏插件框架'
+  readme: ''
+  icon: ''
+  templateType: inline
+  locale: zh
+  categories: []
+  defaults:
+    app_name:
+      type: string
+      value: web-game-workbench-${{ random(4) }}
+    app_host:
+      type: string
+      value: wbgame-${{ random(8) }}
+  inputs:
+    repo_url:
+      description: '公开仓库地址（https://github.com/<owner>/<repo>.git）'
+      type: string
+      default: 'https://github.com/OWNER/web-game-workbench.git'
+      required: true
+    branch:
+      description: '部署分支'
+      type: string
+      default: 'main'
+      required: true
+    update_token:
+      description: '管理员接口令牌（可选；设置后 /api/admin/* 需携带 x-update-token，工作台链路面板也需填写）'
+      type: string
+      default: ''
+      required: false
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: ${{ defaults.app_name }}
+  annotations:
+    originImageName: node:22-bookworm
+    deploy.cloud.sealos.io/minReplicas: '1'
+    deploy.cloud.sealos.io/maxReplicas: '1'
+  labels:
+    app: ${{ defaults.app_name }}
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}
+    cloud.sealos.io/deploy-on-sealos: ${{ defaults.app_name }}
+spec:
+  replicas: 1
+  revisionHistoryLimit: 1
+  selector:
+    matchLabels:
+      app: ${{ defaults.app_name }}
+  strategy:
+    type: Recreate
+  template:
+    metadata:
+      labels:
+        app: ${{ defaults.app_name }}
+        cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}
+    spec:
+      automountServiceAccountToken: false
+      terminationGracePeriodSeconds: 10
+      containers:
+        - name: ${{ defaults.app_name }}
+          image: node:22-bookworm
+          imagePullPolicy: IfNotPresent
+          command: ['sh', '-c']
+          args:
+            - |
+              set -eu
+              rm -rf /app
+              git clone --depth 1 -b "$BRANCH" "$REPO_URL" /app
+              exec sh /app/scripts/start.sh
+          env:
+            - name: REPO_URL
+              value: ${{ inputs.repo_url }}
+            - name: BRANCH
+              value: ${{ inputs.branch }}
+            - name: APP_DIR
+              value: /app
+            - name: PORT
+              value: '3000'
+            - name: AUTO_UPDATE
+              value: '1'
+            - name: UPDATE_TOKEN
+              value: ${{ inputs.update_token }}
+          ports:
+            - name: http
+              containerPort: 3000
+              protocol: TCP
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: 3000
+            initialDelaySeconds: 10
+            periodSeconds: 10
+            timeoutSeconds: 3
+            failureThreshold: 6
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: 3000
+            initialDelaySeconds: 40
+            periodSeconds: 20
+            timeoutSeconds: 4
+            failureThreshold: 3
+          resources:
+            requests:
+              cpu: 50m
+              memory: 51Mi
+            limits:
+              cpu: 500m
+              memory: 512Mi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: ${{ defaults.app_name }}
+  labels:
+    app: ${{ defaults.app_name }}
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}
+    cloud.sealos.io/deploy-on-sealos: ${{ defaults.app_name }}
+spec:
+  type: ClusterIP
+  selector:
+    app: ${{ defaults.app_name }}
+  ports:
+    - name: http
+      port: 3000
+      targetPort: 3000
+      protocol: TCP
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: ${{ defaults.app_name }}
+  labels:
+    app: ${{ defaults.app_name }}
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}
+    cloud.sealos.io/app-deploy-manager-domain: ${{ defaults.app_host }}
+    cloud.sealos.io/deploy-on-sealos: ${{ defaults.app_name }}
+  annotations:
+    kubernetes.io/ingress.class: nginx
+    nginx.ingress.kubernetes.io/proxy-body-size: 32m
+    # Socket.IO 长连接：放宽读写超时，避免对局中途被网关断开
+    nginx.ingress.kubernetes.io/proxy-read-timeout: '3600'
+    nginx.ingress.kubernetes.io/proxy-send-timeout: '3600'
+spec:
+  tls:
+    - hosts:
+        - "${{ defaults.app_host }}.${{ SEALOS_CLOUD_DOMAIN }}"
+      secretName: ${{ SEALOS_CERT_SECRET_NAME }}
+  rules:
+    - host: "${{ defaults.app_host }}.${{ SEALOS_CLOUD_DOMAIN }}"
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: ${{ defaults.app_name }}
+                port:
+                  number: 3000
+---
+apiVersion: app.sealos.io/v1
+kind: App
+metadata:
+  name: ${{ defaults.app_name }}
+  labels:
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}
+    cloud.sealos.io/deploy-on-sealos: ${{ defaults.app_name }}
+spec:
+  name: 网页联机游戏工作台
+  type: iframe
+  displayType: normal
+  icon: ''
+  data:
+    url: "https://${{ defaults.app_host }}.${{ SEALOS_CLOUD_DOMAIN }}"
+    desc: '分享链接即可联机游玩：匹配链接区 + 游戏创作区'
