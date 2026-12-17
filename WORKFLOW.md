@@ -214,6 +214,9 @@ push 到 GitHub main
 - 「客户端只有联机大厅的内容，工作台才能更改游戏内容」→ 访客默认只渲染联机大厅（创作区 / 链路监控 / 创作区导航均通过 `body:not(.admin-mode)` 隐藏）；管理员访问 `/?admin=1` 输入 `UPDATE_TOKEN`，经 `POST /api/admin/login` 校验通过后写入 `localStorage.wb_admin` 并给 `<body>` 加 `admin-mode`；顶栏「退出管理」清除令牌回到纯大厅；同时 `POST /api/studio/generate|apply|reset|logic`、`/api/ops` 与 `/api/admin/*` 全部校验 `x-update-token`，访客绕过页面直接请求返回 401（`GET /api/studio`、`GET /api/lobby` 保持公开只读）。
 - 「进入某个游戏类型房间后，联机大厅显示在线人数，方便确定加入哪个游戏」→ `RoomManager.lobbySummary()` + `GET /api/lobby` + Socket 事件 `lobby-stats`（新连接即发、建房/加入/开局/结算/离开/掉线/重连/解散等节点实时推送，由 `_notifyLobby()` 触发）；前端每张玩法卡显示「在线 N 人 · 可加入 M 间」，大厅新增「在线房间 · 等待加入」列表显示房号 / 房主昵称 / 规则摘要，点「加入房间」即可入座，未填昵称会提示先填。
 
+本轮已落地改进（1.8.1）：
+- 「降低贪吃蛇移速，两方开局位置错开」→ `server/games/snake.js`：默认推进节奏由 150ms 调慢为 200ms（`DEFAULT_SPEED_MS`，`defaults.speedMs` / 引擎缺省 / `tickMs()` 回退一致），速度档位新增 320ms 悠闲 / 400ms 漫步（sanitize 白名单同步），经典与休闲预设同步调慢；开局不再同处中线相对——青蛇在上三分之一行向右、橙蛇在下三分之一行向左（19 路为 y=6 与 y=12），直行不再立刻迎头相撞。线上创作配置同步把默认速度设为 200ms；`test/simulate.js` 补充默认速度、新档位与错行开局断言。
+
 本轮已落地改进（1.7.0）：
 - 「皮肤没有元素设计感、蛇身不必是朴素方块，重新设计」→ 新增 `public/snake-art.js`（`window.SnakeArt` 五行元素美术引擎 2.0），把蛇当路径绘制：平滑圆角路径 + 各元素专属造型——金·鎏金（鎏金刃甲：叠压锭甲片、刃脊亮芯、后掠刃翼头盔、扫光星芒、尾刃）、木·青森（青藤叶灵：藤蔓脊、交替摆动叶片、花苞、飘飞花瓣、叶苞首、卷须尾）、水·沧澜（沧澜水灵：横向起伏水带、深水层、双道高光波光、泡沫气泡、水滴首、尾部飞溅）、火·赤焰（赤焰炎灵：四层焰带、逆卷双层火舌、焰冠首、余烬火星）、土·磐岩（磐岩晶兽：岩脉底衬、交错咬合的 7 边形巨岩块、裂纹与呼吸矿脉金纹、晶石碎片、巨岩符文首、浮尘碎石）；统一叠加拖尾残影 + 沿身流光彗星，食物与场景底色/四角符纹亦按元素设计。
 - `server/games/snake.js` 每套皮肤新增造型调色板 `epithet / core / shade / accent / bg`（保留原有字段兼容）；`public/client.js` 的 `drawBoard` 对 `snake` 改调 `SnakeArt.drawScene`，旧方块绘制降级为 `/snake-art.js` 缺失时的兜底；`public/requests.js` 待检验卡片改调 `SnakeArt.drawTile` 并排展示五套元素造型动画缩略图（含名号）；`public/index.html` 在 `studio.js / requests.js / client.js` 之前加载 `/snake-art.js`。

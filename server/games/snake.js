@@ -15,6 +15,8 @@ const DIRS = {
 const DIR_NAMES = { '0,-1': 'up', '0,1': 'down', '-1,0': 'left', '1,0': 'right' };
 
 const SEATS = ['青蛇', '橙蛇'];
+/** 默认推进节奏：200ms/步（1.8.1 需求「降低贪吃蛇移速」由 150ms 调慢） */
+const DEFAULT_SPEED_MS = 200;
 const REASONS = { wall: '撞墙出局', self: '撞到自己', body: '撞上对手', headon: '迎头相撞' };
 
 /**
@@ -129,17 +131,20 @@ class SnakeGame {
     this.skinChoice = normSkinId(cfg.skin) || RANDOM_SKIN;
     // 每次创建引擎（进入房间 / 重开）都重新随机：随机五行保证同房双方看到同一套皮肤
     this.skin = resolveSkin(this.skinChoice);
-    this.speedMs = Number(cfg.speedMs) || 150;
+    this.speedMs = Number(cfg.speedMs) || DEFAULT_SPEED_MS;
     this.tickMs = this.speedMs;
     const seed = Number.isFinite(Number(cfg.rngSeed)) ? Number(cfg.rngSeed) : ((Date.now() & 0x7fffffff) ^ Math.floor(Math.random() * 1e9));
     this._rng = mulberry32(seed);
-    const mid = Math.floor(this.rows / 2);
+    // 两方开局位置错开：青蛇在棋盘上三分之一处向右，橙蛇在下三分之一处向左，
+    // 不再同排相对（旧版同处中线会立刻迎头相撞）。
+    const row1 = Math.max(1, Math.floor(this.rows / 3));
+    const row2 = Math.max(row1 + 1, Math.min(this.rows - 2, this.rows - 1 - row1));
     const len = Math.max(2, Math.min(3, Math.floor(this.cols / 4)));
     const b1 = [];
-    for (let i = len; i >= 0; i--) b1.push({ x: i, y: mid });
+    for (let i = len; i >= 0; i--) b1.push({ x: i, y: row1 });
     const b2 = [];
-    // 橙蛇朝左：蛇头在最左，身体向右延伸
-    for (let i = 0; i <= len; i++) b2.push({ x: this.cols - 1 - len + i, y: mid });
+    // 橙蛇朝左：蛇头在左侧，身体向右延伸（位于下三分之一行）
+    for (let i = 0; i <= len; i++) b2.push({ x: this.cols - 1 - len + i, y: row2 });
     this.snakes = [
       { color: 'cyan', dir: { x: 1, y: 0 }, nextDir: { x: 1, y: 0 }, alive: true, score: 0, body: b1 },
       { color: 'orange', dir: { x: -1, y: 0 }, nextDir: { x: -1, y: 0 }, alive: true, score: 0, body: b2 },
@@ -358,8 +363,10 @@ const def = {
         { id: 100, name: '100ms · 极速' },
         { id: 130, name: '130ms · 偏快' },
         { id: 150, name: '150ms · 标准' },
-        { id: 200, name: '200ms · 休闲' },
+        { id: 200, name: '200ms · 休闲（默认）' },
         { id: 260, name: '260ms · 慢速' },
+        { id: 320, name: '320ms · 悠闲' },
+        { id: 400, name: '400ms · 漫步' },
       ],
     },
     {
@@ -380,19 +387,19 @@ const def = {
   ],
   skins: SKINS,
   presets: [
-    { id: 'classic', name: '经典 19×19 · 150ms · 撞墙 · 随机五行', cfg: { size: 19, speedMs: 150, wrap: 0, skin: 'random' } },
+    { id: 'classic', name: '经典 19×19 · 200ms · 撞墙 · 随机五行', cfg: { size: 19, speedMs: 200, wrap: 0, skin: 'random' } },
     { id: 'fast', name: '极速 17×17 · 100ms · 撞墙 · 金', cfg: { size: 17, speedMs: 100, wrap: 0, skin: 'jin' } },
     { id: 'wrap', name: '穿墙 19×19 · 160ms · 环绕 · 水', cfg: { size: 19, speedMs: 160, wrap: 1, skin: 'shui' } },
-    { id: 'chill', name: '休闲 21×21 · 220ms · 穿墙 · 木', cfg: { size: 21, speedMs: 220, wrap: 1, skin: 'mu' } },
+    { id: 'chill', name: '休闲 21×21 · 260ms · 穿墙 · 木', cfg: { size: 21, speedMs: 260, wrap: 1, skin: 'mu' } },
     { id: 'lava', name: '赤焰 17×17 · 130ms · 撞墙 · 火', cfg: { size: 17, speedMs: 130, wrap: 0, skin: 'huo' } },
     { id: 'earth', name: '磐岩 19×19 · 200ms · 撞墙 · 土', cfg: { size: 19, speedMs: 200, wrap: 0, skin: 'tu' } },
   ],
-  defaults: { size: 19, speedMs: 150, wrap: 0, skin: 'random' },
+  defaults: { size: 19, speedMs: DEFAULT_SPEED_MS, wrap: 0, skin: 'random' },
   sanitize(input, base) {
     const b = { ...def.defaults, ...(base && typeof base === 'object' ? base : {}) };
     const src = input && typeof input === 'object' ? input : {};
     const sizes = [13, 17, 19, 21];
-    const speeds = [100, 130, 150, 160, 200, 220, 260];
+    const speeds = [100, 130, 150, 160, 200, 220, 260, 320, 400];
     const size = Number(src.size);
     const speedMs = Number(src.speedMs);
     const wrap = Number(src.wrap);
@@ -412,8 +419,8 @@ const def = {
     return new SnakeGame(cfg);
   },
   tickMs(cfg) {
-    return Number(cfg.speedMs) || 150;
+    return Number(cfg.speedMs) || DEFAULT_SPEED_MS;
   },
 };
 
-module.exports = { SnakeGame, def, normDir, SKINS, SKIN_IDS, SKIN_CHOICES, RANDOM_SKIN, SKIN_ALIASES, normSkinId, resolveSkin, skinNameOf };
+module.exports = { SnakeGame, def, normDir, SKINS, SKIN_IDS, SKIN_CHOICES, RANDOM_SKIN, SKIN_ALIASES, normSkinId, resolveSkin, skinNameOf, DEFAULT_SPEED_MS };

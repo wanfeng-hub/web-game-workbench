@@ -424,6 +424,11 @@ function testSnake() {
   eq(s.snakes[1].color, 'orange', '橙蛇颜色');
   eq(s.snakes[0].dir.x, 1, '青蛇初始向右');
   eq(s.snakes[1].dir.x, -1, '橙蛇初始向左');
+  // 1.8.1：两方开局位置错开（不再同处中线相对）
+  eq(s.snakes[0].body[0].y, 4, '青蛇开局在上三分之一行（13 行 → y=4）');
+  eq(s.snakes[1].body[0].y, 8, '橙蛇开局在下三分之一行（13 行 → y=8）');
+  ok(s.snakes[0].body[0].y !== s.snakes[1].body[0].y, '两方开局不在同一行');
+  ok(s.snakes[0].body.every((c) => c.y === s.snakes[0].body[0].y) && s.snakes[1].body.every((c) => c.y === s.snakes[1].body[0].y), '每条蛇初始蛇身水平');
   ok(s.snakes[0].alive && s.snakes[1].alive, '初始双方存活');
   eq(s.snakes[0].score, 0, '初始得分 0');
   ok(s.food && Number.isInteger(s.food.x), '初始有食物');
@@ -433,6 +438,28 @@ function testSnake() {
   }
   eq(s.current, 0, '实时游戏无回合');
   eq(s.winner, 0, '初始未分胜负');
+  // 1.8.1：降低移速 —— 默认 200ms，并提供更慢的 320ms / 400ms 档位
+  eq(def.defaults.speedMs, 200, '贪吃蛇默认速度常量降为 200ms');
+  const defSnake = new SnakeGame({});
+  eq(defSnake.speedMs, 200, '未指定速度时引擎默认 200ms');
+  eq(defSnake.tickMs, 200, '未指定速度时 tickMs 默认 200ms');
+  eq(defSnake.snapshot().speedMs, 200, '快照默认速度 200ms');
+  const speedOpt = def.fields.find((f) => f.key === 'speedMs');
+  ok(speedOpt.options.some((o) => o.id === 320), '速度档位新增 320ms 悠闲');
+  ok(speedOpt.options.some((o) => o.id === 400), '速度档位新增 400ms 漫步');
+  eq(def.sanitize({ speedMs: 400 }, {}).speedMs, 400, 'sanitize 接受 400ms');
+  eq(def.sanitize({ speedMs: 320 }, {}).speedMs, 320, 'sanitize 接受 320ms');
+  eq(def.tickMs({ speedMs: 0 }), 200, 'tickMs 缺省回退 200ms');
+  const wide = new SnakeGame({ size: 19, rngSeed: 42 });
+  const ws = wide.snapshot();
+  eq(ws.snakes[0].body[0].y, 6, '19 路棋盘青蛇开局 y=6');
+  eq(ws.snakes[1].body[0].y, 12, '19 路棋盘橙蛇开局 y=12');
+  ok(ws.snakes[0].body[0].y < ws.snakes[1].body[0].y, '19 路棋盘双方开局上下错开');
+  // 双方都不操作时先相向而行也不会很快迎头相撞（错行）
+  const drift = new SnakeGame({ size: 19, rngSeed: 99 });
+  let crashed = 0;
+  for (let i = 0; i < 4; i++) { drift.tick(); if (drift.snapshot().winner) crashed++; }
+  eq(crashed, 0, '错开开局后自然直行 4 步不会立刻迎头相撞');
 
   // 非法转向
   eq(e.move(3, { dir: 'up' }).ok, false, '非法玩家编号被拒');
@@ -456,7 +483,7 @@ function testSnake() {
   eq(s.snakes[0].body[0].y, before0.y, '青蛇向右 y 不变');
   eq(s.snakes[0].body.length, 4, '未进食长度不变（初始长 4）');
   eq(s.snakes[1].body[0].x, 9, '橙蛇最终转向向上 x 不变');
-  eq(s.snakes[1].body[0].y, 5, '橙蛇向上 y-1');
+  eq(s.snakes[1].body[0].y, 7, '橙蛇向上 y-1');
   eq(s.snakes[1].body[2].x, 10, '橙蛇身体在头部右侧（朝左）');
 
   // 进食与生长
@@ -801,7 +828,7 @@ async function testServer() {
     const health = await http.getJson('/health');
     eq(health.status, 200, '/health 返回 200');
     eq(health.body.ok, true, '/health ok=true');
-    inc(health.body.version, '1.8.0', '/health 版本为 1.8.0');
+    inc(health.body.version, '1.8.1', '/health 版本为 1.8.1');
     eq(health.body.autoUpdate, false, '测试实例关闭自动更新');
 
     const ver = await http.getJson('/api/version');
@@ -893,7 +920,7 @@ async function testServer() {
     eq(Object.keys(st0.state.logic).length, 5, '底层逻辑按 5 种游戏分桶');
     eq(st0.state.logic.gomoku.size, 15, '五子棋默认 15 路');
     eq(st0.state.logic.connect4.cols, 7, '四子棋默认 7 列');
-    eq(st0.state.logic.snake.speedMs, 150, '贪吃蛇默认 150ms');
+    eq(st0.state.logic.snake.speedMs, 200, '贪吃蛇默认移速降为 200ms');
     eq(Object.keys(st0.state.summaries).length, 5, 'state.summaries 覆盖全部游戏');
     inc(st0.state.summaries.gomoku, '5 连', '五子棋默认摘要');
     ok(st0.state.revision >= 1, 'revision 初始 >=1');
@@ -1001,7 +1028,7 @@ async function testServer() {
     eq(logicNoGame.status, 400, '缺少 game 返回 400');
     const logicSan = await http.postJson('/api/studio/logic', { game: 'snake', size: 999, speedMs: 1, wrap: 5 });
     eq(logicSan.body.cfg.size, 19, '贪吃蛇非法尺寸回退默认');
-    eq(logicSan.body.cfg.speedMs, 150, '贪吃蛇非法速度回退默认');
+    eq(logicSan.body.cfg.speedMs, 200, '贪吃蛇非法速度回退默认 200ms');
     eq(logicSan.body.cfg.wrap, 0, '贪吃蛇非法 wrap 回退默认');
 
     const resetLogic = await http.postJson('/api/studio/reset', { category: 'logic', game: 'gomoku' });
@@ -1637,7 +1664,7 @@ async function testServer() {
       eq(st2.logic.gomoku.winLength, 5, '旧版扁平配置迁移到 logic.gomoku（winLength）');
       eq(st2.logic.gomoku.firstPlayer, 2, '旧版扁平配置迁移到 logic.gomoku（firstPlayer=白先）');
       eq(st2.logic.connect4.cols, 7, '迁移后其他游戏使用默认配置');
-      eq(st2.logic.snake.speedMs, 150, '迁移后贪吃蛇默认配置');
+      eq(st2.logic.snake.speedMs, 200, '迁移后贪吃蛇默认配置 200ms');
       eq(Object.keys(st2.logic).length, 5, '迁移后逻辑按 5 种游戏分桶');
       // 重启后草稿池清空：旧候选 id 已失效
       const staleApply = await http2.postJson('/api/studio/apply', { category: 'art', id: keepArtId });
