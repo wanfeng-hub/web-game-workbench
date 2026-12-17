@@ -768,12 +768,17 @@ function emit(socket, ev, payload) {
 async function testServer() {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'wb-test-'));
   const studioFile = path.join(tmpDir, 'studio.json');
+  // 隔离的自更新目录：非 git 仓库但带 package.json，保证版本号与“无远端”行为都可测，且不会碰真实仓库
+  const repoDir = path.join(tmpDir, 'repo');
+  fs.mkdirSync(repoDir, { recursive: true });
+  fs.copyFileSync(path.join(__dirname, '..', 'package.json'), path.join(repoDir, 'package.json'));
   const info = await startServer({
     port: 0,
     host: '127.0.0.1',
     studioFile,
     persist: true,
     autoUpdate: false,
+    dir: repoDir,
     reconnectMs: 700,
   });
   const base = info.url;
@@ -1361,7 +1366,7 @@ async function testServer() {
     raw.revision = 7;
     fs.writeFileSync(studioFile, JSON.stringify(raw, null, 2), 'utf8');
 
-    const info2 = await startServer({ port: 0, host: '127.0.0.1', studioFile, persist: true, autoUpdate: false });
+    const info2 = await startServer({ port: 0, host: '127.0.0.1', studioFile, persist: true, autoUpdate: false, dir: repoDir });
     try {
       const http2 = makeHttp(info2.url);
       const st2 = (await http2.getJson('/api/studio')).body.state;
