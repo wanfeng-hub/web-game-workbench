@@ -182,6 +182,18 @@ function startServer(options = {}) {
     return res.json({ ok: true, request: r.request, stats: r.state.stats });
   });
 
+  app.post('/api/studio/requests/confirm', adminGuard, (req, res) => {
+    const r = requests.confirm(req.body || {});
+    if (!r.ok) return res.status(400).json(r);
+    return res.json({ ok: true, request: r.request, stats: r.state.stats });
+  });
+
+  app.post('/api/studio/requests/reopen', adminGuard, (req, res) => {
+    const r = requests.reopen(req.body || {});
+    if (!r.ok) return res.status(400).json(r);
+    return res.json({ ok: true, request: r.request, stats: r.state.stats });
+  });
+
   app.post('/api/studio/requests/remove', adminGuard, (req, res) => {
     const r = requests.remove(req.body || {});
     if (!r.ok) return res.status(400).json(r);

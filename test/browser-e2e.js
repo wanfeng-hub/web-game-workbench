@@ -347,6 +347,45 @@ class CDP {
     await waitFor(async () => (await evaluate(`document.querySelector('#reqThread .req-status').textContent`)).indexOf('已实现') >= 0, 6000, 'Socket 广播后页面显示已实现状态');
     inc(await evaluate(`document.querySelector('#reqThread .req-reply-text').textContent`), '5 套皮肤', '页面显示助手回填的实现说明');
     inc(await evaluate(`document.querySelector('#reqThread .req-reply-head').textContent`), '1.5.0', '页面显示实现版本');
+    // 先检验再确定更新：待检验卡片带五行预览 → 退回修改附意见 → 再次待检验 → 确认采用
+    const req2Create = await fetch(base + '/api/studio/requests', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-update-token': 'e2e-admin-token' },
+      body: JSON.stringify({ game: 'snake', layer: 'any', text: '贪吃蛇改为金木水火土五行皮肤，每次进入随机选择' }),
+    });
+    const req2 = (await req2Create.json()).request;
+    await fetch(base + '/api/studio/requests/update', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-update-token': 'e2e-admin-token' },
+      body: JSON.stringify({ id: req2.id, status: 'review', note: '五行皮肤候选已生成，请检验预览', version: '1.6.0' }),
+    });
+    await waitFor(async () => (await evaluate(`document.querySelectorAll('#reqThread .req-item').length`)) === 2, 6000, '待检验需求出现在列表');
+    await waitFor(async () => (await evaluate(`document.querySelectorAll('#reqThread .req-review').length`)) === 1, 6000, '待检验需求渲染检验卡片');
+    inc(await evaluate(`document.querySelector('#reqThread .req-item.is-review .req-status').textContent`), '待检验', '待检验状态文案');
+    ok((await evaluate(`document.querySelectorAll('#reqThread .req-preview-canvas').length`)) === 1, '待检验卡片含五行皮肤预览画布');
+    ok((await evaluate(`(() => { const c = document.querySelector('#reqThread .req-preview-canvas'); const d = c.getContext('2d').getImageData(Math.floor(c.width / 2), Math.floor(c.height / 2), 1, 1).data; return d[3] === 255 && (d[0] + d[1] + d[2]) > 0; })()`)) === true, '预览画布已实际绘制（中心像素不透明）');
+    inc(await evaluate(`document.getElementById('reqStats').textContent`), '待检验 1 条', '统计显示待检验 1 条');
+    await evaluate(`(() => { const i = document.querySelector('#reqThread .req-feedback-input'); i.value = '金色再亮一点'; i.dispatchEvent(new Event('input', { bubbles: true })); })()`);
+    await evaluate(`document.querySelector('#reqThread .req-reopen-btn').click()`);
+    await waitFor(async () => (await evaluate(`document.querySelector('#reqThread .req-item.is-review')`)) === null, 6000, '退回修改后待检验卡片消失');
+    inc(await evaluate(`document.querySelector('#reqThread .req-feedback').textContent`), '金色再亮一点', '页面显示退回意见');
+    inc(await evaluate(`document.querySelector('#reqThread .req-item:last-child .req-status').textContent`), '待实现', '退回后需求回到待实现');
+    await fetch(base + '/api/studio/requests/update', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-update-token': 'e2e-admin-token' },
+      body: JSON.stringify({ id: req2.id, status: 'review', note: '已调整金色亮度，请再检验', version: '1.6.0' }),
+    });
+    await waitFor(async () => (await evaluate(`document.querySelectorAll('#reqThread .req-confirm-btn').length`)) === 1, 6000, '再次待检验后出现确认按钮');
+    await evaluate(`document.querySelector('#reqThread .req-confirm-btn').click()`);
+    await waitFor(async () => (await evaluate(`document.querySelector('#reqThread .req-item:last-child .req-status').textContent`)).indexOf('已实现') >= 0, 6000, '点击确认采用后标为已实现');
+    ok((await evaluate(`document.querySelectorAll('#reqThread .req-review').length`)) === 0, '确认采用后检验卡片收起');
+    eqChecked((await evaluate(`document.getElementById('reqStats').textContent`)).indexOf('已实现 2 条') >= 0, true, '统计更新为已实现 2 条');
+    await fetch(base + '/api/studio/requests/remove', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-update-token': 'e2e-admin-token' },
+      body: JSON.stringify({ id: req2.id }),
+    });
+    await waitFor(async () => (await evaluate(`document.querySelectorAll('#reqThread .req-item').length`)) === 1, 6000, '清理检验流程测试需求');
     // 各创作层「就此提需求」快捷入口
     await evaluate(`document.querySelector('#studioTabs .studio-tab[data-tab="logic"]').click()`);
     inc(await evaluate(`document.getElementById('reqLogicGameName').textContent`), '五子棋', '底层逻辑页显示当前游戏名');
@@ -362,16 +401,19 @@ class CDP {
     /* ----------------------------- 贪吃蛇皮肤（自由度案例） ----------------------------- */
     step('贪吃蛇皮肤：创作区默认皮肤字段 + 房间内自选');
     const catSkins = (await (await fetch(base + '/api/catalog')).json()).games.find((g) => g.id === 'snake').skins;
-    eqChecked(catSkins.length, 5, '目录返回 5 套皮肤');
+    eqChecked(catSkins.length, 5, '目录返回 5 套五行皮肤');
+    eqChecked(catSkins.map((s) => s.id).join(','), 'jin,mu,shui,huo,tu', '皮肤为金木水火土');
     await evaluate(`document.querySelector('#studioTabs .studio-tab[data-tab="logic"]').click()`);
     await evaluate(`document.querySelector('#logicGameTabs .logic-game-tab[data-game="snake"]').click()`);
     await waitFor(async () => (await evaluate(`document.getElementById('logic_snake_skin') !== null`)) === true, 4000, '创作区自动生成皮肤下拉');
-    eqChecked(await evaluate(`document.querySelectorAll('#logic_snake_skin option').length`), 5, '皮肤下拉含 5 套皮肤');
-    await evaluate(`(() => { const s = document.getElementById('logic_snake_skin'); s.value = 'neon'; s.dispatchEvent(new Event('change', { bubbles: true })); })()`);
-    await waitFor(async () => (await evaluate(`document.getElementById('logicSummary').textContent`)).indexOf('霓虹紫绿') >= 0, 4000, '切换皮肤后规则摘要同步');
+    eqChecked(await evaluate(`document.querySelectorAll('#logic_snake_skin option').length`), 6, '皮肤下拉含随机五行 + 5 套元素皮肤');
+    eqChecked(await evaluate(`document.getElementById('logic_snake_skin').value`), 'random', '默认皮肤为随机五行');
+    await evaluate(`(() => { const s = document.getElementById('logic_snake_skin'); s.value = 'shui'; s.dispatchEvent(new Event('change', { bubbles: true })); })()`);
+    await waitFor(async () => (await evaluate(`document.getElementById('logicSummary').textContent`)).indexOf('沧澜') >= 0, 4000, '切换皮肤后规则摘要同步');
     const stSkin = await (await fetch(base + '/api/studio')).json();
-    eqChecked(stSkin.state.logic.snake.skin, 'neon', '默认皮肤已写入正式配置');
-    await evaluate(`(() => { const s = document.getElementById('logic_snake_skin'); s.value = 'classic'; s.dispatchEvent(new Event('change', { bubbles: true })); })()`);
+    eqChecked(stSkin.state.logic.snake.skin, 'shui', '默认皮肤已写入正式配置');
+    await evaluate(`(() => { const s = document.getElementById('logic_snake_skin'); s.value = 'random'; s.dispatchEvent(new Event('change', { bubbles: true })); })()`);
+    await waitFor(async () => (await evaluate(`document.getElementById('logicSummary').textContent`)).indexOf('随机五行') >= 0, 4000, '切回随机五行后规则摘要同步');
     ok((await evaluate(`document.getElementById('snakeSkinRow').classList.contains('hidden')`)) === true, '未进入蛇房时房间内皮肤选择器隐藏');
     await evaluate(`document.querySelector('#studioTabs .studio-tab[data-tab="logic"]').click()`);
     await cdp.send('Page.navigate', { url: base + '/' });
@@ -380,7 +422,7 @@ class CDP {
     await sleep(600);
 
     step('桌面 1440 初始页面检查（管理模式）');
-    ok((await evaluate(`document.getElementById('versionBadge').textContent`)).indexOf('v1.5.0') === 0, '顶栏显示版本 v1.5.0');
+    ok((await evaluate(`document.getElementById('versionBadge').textContent`)).indexOf('v1.6.0') === 0, '顶栏显示版本 v1.6.0');
     inc(await evaluate(`document.getElementById('connText').textContent`), '已连接', 'Socket 连接状态显示已连接');
     ok((await evaluate(`document.getElementById('lobbyHome').classList.contains('hidden')`)) === false, '默认展示大厅');
     ok((await evaluate(`document.getElementById('roomView').classList.contains('hidden')`)) === true, '默认隐藏房间视图');

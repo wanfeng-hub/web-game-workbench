@@ -800,7 +800,7 @@ async function testServer() {
     const health = await http.getJson('/health');
     eq(health.status, 200, '/health 返回 200');
     eq(health.body.ok, true, '/health ok=true');
-    inc(health.body.version, '1.5.0', '/health 版本为 1.5.0');
+    inc(health.body.version, '1.6.0', '/health 版本为 1.6.0');
     eq(health.body.autoUpdate, false, '测试实例关闭自动更新');
 
     const ver = await http.getJson('/api/version');
@@ -1032,25 +1032,59 @@ async function testServer() {
     eq(reqUpd.body.request.status, 'done', '状态回填为已实现');
     eq(reqUpd.body.stats.done, 1, '统计含 1 条已实现');
     inc((await http.getJson('/api/studio/requests/prompt')).body.prompt, '全站', '已完成需求不再进入待办指令，仅剩全站需求');
-    const reqRm = await http.postJson('/api/studio/requests/remove', { id: reqCreate2.body.request.id });
+    // 先检验再确定更新：待检验（review）→ 退回修改（pending + 退回意见）→ 再次待检验 → 确认采用（done）
+    const req2Id = reqCreate2.body.request.id;
+    const reqReview = await http.postJson('/api/studio/requests/update', { id: req2Id, status: 'review', note: '候选水墨背景已生成，请检验', version: '1.6.0' });
+    eq(reqReview.status, 200, '需求可回填为待检验');
+    eq(reqReview.body.request.status, 'review', '状态为待检验');
+    eq(reqReview.body.stats.review, 1, '统计含 1 条待检验');
+    eq((await http.getJson('/api/studio/requests/prompt')).body.prompt, '', '待检验需求不进入待办指令');
+    const reqReopen = await http.postJson('/api/studio/requests/reopen', { id: req2Id, reason: '墨色太淡，再浓一点' });
+    eq(reqReopen.status, 200, '待检验需求可退回修改');
+    eq(reqReopen.body.request.status, 'pending', '退回后回到待实现');
+    eq(reqReopen.body.request.feedback, '墨色太淡，再浓一点', '退回意见被记录');
+    eq(reqReopen.body.stats.review, 0, '退回后待检验归零');
+    inc((await http.getJson('/api/studio/requests/prompt')).body.prompt, '退回意见：墨色太淡', '待办指令附带退回意见');
+    await http.postJson('/api/studio/requests/update', { id: req2Id, status: 'review', note: '已加深墨色，请再检验', version: '1.6.0' });
+    const reqConfirm = await http.postJson('/api/studio/requests/confirm', { id: req2Id });
+    eq(reqConfirm.status, 200, '管理员可确认采用待检验需求');
+    eq(reqConfirm.body.request.status, 'done', '确认后状态为已实现');
+    eq(reqConfirm.body.request.confirmedAt > 0, true, '确认后记录确认时间');
+    eq(reqConfirm.body.request.feedback, '', '确认后清空退回意见');
+    eq(reqConfirm.body.stats.done, 2, '确认后已实现统计为 2');
+    const reqConfirmAgain = await http.postJson('/api/studio/requests/confirm', { id: req2Id });
+    eq(reqConfirmAgain.status, 400, '已实现需求不能重复确认');
+    const reqReopenDone = await http.postJson('/api/studio/requests/reopen', { id: req2Id });
+    eq(reqReopenDone.status, 400, '已实现需求不能直接退回（需重新提交）');
+    const reqRm = await http.postJson('/api/studio/requests/remove', { id: req2Id });
     eq(reqRm.status, 200, '删除需求成功');
     eq((await http.getJson('/api/studio/requests')).body.stats.total, 1, '删除后仅剩 1 条');
     ok(fs.existsSync(path.join(tmpDir, 'requests.json')), '需求持久化到与 studio.json 同目录的独立文件');
 
     /* ----------------------------- 贪吃蛇皮肤（自由迭代案例） ----------------------------- */
     const snakeCat = cat.body.games.find((g) => g.id === 'snake');
-    eq(snakeCat.skins.length, 5, '目录返回 5 套贪吃蛇皮肤');
-    ok(snakeCat.skins.every((s) => s.id && s.name && s.snakes.length === 2 && s.food.length === 3), '每套皮肤含双蛇配色与食物渐变');
-    eq(snakeCat.fields.some((f) => f.key === 'skin' && f.options.length === 5), true, '创作区表单自动出现皮肤下拉');
-    eq(snakeCat.defaults.skin, 'classic', '默认皮肤为经典青橙');
-    const skinLogic = await http.postJson('/api/studio/logic', { game: 'snake', skin: 'neon' });
+    eq(snakeCat.skins.length, 5, '目录返回 5 套五行贪吃蛇皮肤');
+    eq(snakeCat.skins.map((s) => s.id).join(','), 'jin,mu,shui,huo,tu', '皮肤顺序为金木水火土');
+    ok(snakeCat.skins.every((s) => s.id && s.name && s.snakes.length === 2 && s.food.length === 3 && s.trail && s.trail.length === 2 && s.element), '每套皮肤含双蛇配色、食物渐变、拖尾与元素标识');
+    const snakeSkinField = snakeCat.fields.find((f) => f.key === 'skin');
+    eq(snakeSkinField.options.length, 6, '创作区皮肤下拉含随机五行 + 5 套元素皮肤');
+    eq(snakeSkinField.options[0].id, 'random', '皮肤下拉第一项为随机五行');
+    eq(snakeCat.defaults.skin, 'random', '默认皮肤为随机五行（每次进入随机）');
+    const skinLogic = await http.postJson('/api/studio/logic', { game: 'snake', skin: 'shui' });
     eq(skinLogic.status, 200, '创作区可切换默认皮肤');
-    eq(skinLogic.body.cfg.skin, 'neon', '默认皮肤切到霓虹紫绿');
-    inc(skinLogic.body.summary, '霓虹紫绿', '规则摘要反映当前皮肤');
+    eq(skinLogic.body.cfg.skin, 'shui', '默认皮肤切到水 · 沧澜');
+    inc(skinLogic.body.summary, '沧澜', '规则摘要反映当前皮肤');
+    const skinAlias = await http.postJson('/api/studio/logic', { game: 'snake', skin: 'neon' });
+    eq(skinAlias.body.cfg.skin, 'mu', '旧皮肤 id 通过别名迁移到五行皮肤');
     const skinBad = await http.postJson('/api/studio/logic', { game: 'snake', skin: 'not-exist' });
-    eq(skinBad.body.cfg.skin, 'classic', '非法皮肤回落到插件默认皮肤');
-    await http.postJson('/api/studio/logic', { game: 'snake', skin: 'classic' });
-    eq(games.getDef('snake').sanitize({ skin: 'nope' }, { skin: 'lava' }).skin, 'lava', 'sanitize 保留合法基准皮肤');
+    eq(skinBad.body.cfg.skin, 'random', '非法皮肤回落到插件默认（随机五行）');
+    await http.postJson('/api/studio/logic', { game: 'snake', skin: 'random' });
+    eq(games.getDef('snake').sanitize({ skin: 'nope' }, { skin: 'lava' }).skin, 'huo', 'sanitize 保留合法基准皮肤（旧 id 别名迁移）');
+    eq(games.getDef('snake').sanitize({ skin: 'random' }, { skin: 'lava' }).skin, 'random', 'sanitize 允许随机五行');
+    inc(games.getDef('snake').describe({ size: 19, speedMs: 150, wrap: 0, skin: 'random' }), '随机五行', '随机皮肤在规则摘要中显示随机五行');
+    const randomSeen = new Set();
+    for (let i = 0; i < 80; i++) randomSeen.add(new SnakeGame({ skin: 'random' }).skin);
+    eq(randomSeen.size, 5, '随机五行引擎会覆盖全部 5 套元素皮肤');
 
     /* ----------------------------- 管理员令牌 ----------------------------- */
     process.env.UPDATE_TOKEN = 'test-secret';
@@ -1084,6 +1118,10 @@ async function testServer() {
     eq(reqUpd401.status, 401, '回填需求状态对访客返回 401');
     const reqPrompt401 = await http.getJson('/api/studio/requests/prompt');
     eq(reqPrompt401.status, 401, '待办指令接口对访客返回 401');
+    const reqConfirm401 = await http.postJson('/api/studio/requests/confirm', { id: 'x' });
+    eq(reqConfirm401.status, 401, '确认采用接口对访客返回 401');
+    const reqReopen401 = await http.postJson('/api/studio/requests/reopen', { id: 'x' });
+    eq(reqReopen401.status, 401, '退回修改接口对访客返回 401');
     // 访客可读、可看大厅
     const studioRead = await http.getJson('/api/studio');
     eq(studioRead.status, 200, '创作区配置读取保持公开（访客渲染已采用外观）');
@@ -1288,7 +1326,7 @@ async function testServer() {
     eq(lobbyEmptyAgain.totals.rooms, 0, '大厅统计房间数归零');
 
     /* ----------------------------- 快速匹配：只匹配同类游戏 ----------------------------- */
-    await http.postJson('/api/studio/logic', { game: 'snake', size: 13, speedMs: 260, wrap: 1, skin: 'ocean' });
+    await http.postJson('/api/studio/logic', { game: 'snake', size: 13, speedMs: 260, wrap: 1, skin: 'shui' });
     const F = await newClient();
     const G = await newClient();
     const H = await newClient();
@@ -1302,8 +1340,8 @@ async function testServer() {
     eq(F.latestRoom.cfg.size, 13, '蛇房使用最新逻辑 13×13');
     eq(F.latestRoom.cfg.speedMs, 260, '蛇房使用最新逻辑 260ms');
     eq(F.latestRoom.cfg.wrap, 1, '蛇房使用最新逻辑穿墙');
-    eq(F.latestRoom.cfg.skin, 'ocean', '蛇房使用工作台设定的深海蓝白皮肤');
-    inc(F.latestRoom.summary, '深海蓝白', '蛇房摘要反映当前皮肤');
+    eq(F.latestRoom.cfg.skin, 'shui', '蛇房使用工作台设定的水 · 沧澜皮肤');
+    inc(F.latestRoom.summary, '沧澜', '蛇房摘要反映当前皮肤');
     inc(F.latestRoom.summary, '穿墙', '蛇房摘要反映穿墙规则');
     eq(F.latestRoom.players[0].label, '青蛇', '蛇房座位称呼为青蛇');
 
@@ -1334,12 +1372,12 @@ async function testServer() {
     eq(lobbyWith4.joinable[0].gameId, 'connect4', '可加入房间带游戏类型');
 
     // 规则热更新：等待中的房间自动使用新规则，对局中/其他游戏不受影响
-    const hot = await http.postJson('/api/studio/logic', { game: 'snake', size: 13, speedMs: 100, wrap: 0, skin: 'lava' });
+    const hot = await http.postJson('/api/studio/logic', { game: 'snake', size: 13, speedMs: 100, wrap: 0, skin: 'huo' });
     eq(hot.body.restarted >= 1, true, '热更新命中等待中的贪吃蛇房间');
     await waitFor(() => F.latestRoom && F.latestRoom.cfg.speedMs === 100, 2000, '等待中的蛇房热更新到 100ms');
     eq(F.latestRoom.cfg.wrap, 0, '蛇房热更新回撞墙模式');
-    eq(F.latestRoom.cfg.skin, 'lava', '蛇房热更新到熔岩红金皮肤');
-    inc(F.latestRoom.summary, '熔岩红金', '蛇房摘要皮肤热更新');
+    eq(F.latestRoom.cfg.skin, 'huo', '蛇房热更新到火 · 赤焰皮肤');
+    inc(F.latestRoom.summary, '赤焰', '蛇房摘要皮肤热更新');
     inc(F.latestRoom.summary, '撞墙出局', '蛇房摘要热更新');
     eq(H.latestRoom.cfg.cols, 7, '其他游戏房间不受蛇规则影响（四子棋仍 7 列）');
     eq(H.latestRoom.cfg.winLength, 4, '四子棋连子规则不受影响');
@@ -1352,7 +1390,8 @@ async function testServer() {
     await waitFor(() => F.latestRoom && F.latestRoom.status === 'playing', 2000, '贪吃蛇开局');
     eq(F.latestRoom.engine.kind, 'snake', '开局引擎为 snake');
     eq(F.latestRoom.engine.tickMs, 100, '引擎 tickMs 随规则热更新为 100');
-    eq(F.latestRoom.engine.skin, 'lava', '开局快照下发当前皮肤 id');
+    eq(F.latestRoom.engine.skin, 'huo', '开局快照下发当前皮肤 id');
+    eq(F.latestRoom.engine.skinChoice, 'huo', '开局快照带皮肤选择值');
     eq(F.latestRoom.engine.snakes.length, 2, '开局两条蛇');
     eq(F.latestRoom.engine.wrap, 0, '开局为撞墙模式');
     eq(F.latestRoom.engine.current, 0, '实时游戏无当前回合');
@@ -1654,6 +1693,24 @@ function testRequestsModule() {
     eq(requestsModule.update({ id: a.request.id, status: 'nope' }).ok, false, '未知状态被拒');
     const u1 = requestsModule.update({ id: a.request.id, status: 'doing' });
     eq(u1.request.status, 'doing', '状态可更新为实现中');
+    const u1r = requestsModule.update({ id: a.request.id, status: 'review', note: '候选已生成，请检验' });
+    eq(u1r.request.status, 'review', '状态可更新为待检验');
+    eq(requestsModule.snapshot().stats.review, 1, '待检验统计正确');
+    ok(!requestsModule.promptFor().includes('增设不同皮肤'), '待检验需求不进入待办指令');
+    const ro = requestsModule.reopen({ id: a.request.id, reason: '颜色太暗，再调亮一点' });
+    eq(ro.ok, true, '待检验需求可退回修改');
+    eq(ro.request.status, 'pending', '退回后回到待实现');
+    eq(ro.request.feedback, '颜色太暗，再调亮一点', '退回意见被记录');
+    inc(requestsModule.promptFor(), '退回意见：颜色太暗', '退回后待办指令附带退回意见');
+    eq(requestsModule.confirm({ id: a.request.id }).ok, false, '待实现的需求不能直接确认采用');
+    requestsModule.update({ id: a.request.id, status: 'review' });
+    const cf = requestsModule.confirm({ id: a.request.id });
+    eq(cf.ok, true, '待检验需求可确认采用');
+    eq(cf.request.status, 'done', '确认采用后变为已实现');
+    eq(cf.request.confirmedAt > 0, true, '确认后记录确认时间');
+    eq(cf.request.feedback, '', '确认后清空退回意见');
+    eq(requestsModule.reopen({ id: a.request.id }).ok, false, '已实现需求不能直接退回');
+    eq(requestsModule.confirm({ id: 'missing' }).ok, false, '确认不存在需求被拒');
     const u2 = requestsModule.update({ id: a.request.id, status: 'done', note: '已新增 5 套皮肤并在房间内可切换', version: '1.5.0' });
     eq(u2.request.status, 'done', '状态可更新为已实现');
     eq(u2.request.version, '1.5.0', '回填实现版本');

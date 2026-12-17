@@ -2158,3 +2158,109 @@ body:not(.admin-mode) .lobby-main {
     max-width: 96%;
   }
 }
+
+/* --------------------------- 自由迭代 · 待检验与确认 --------------------------- */
+
+.req-status.review {
+  background: rgba(255, 209, 102, 0.9);
+  color: #4a2c00;
+  font-weight: 700;
+}
+
+.req-item.is-review .req-bubble {
+  background: #8a5a1a;
+  background: linear-gradient(135deg, #8a5a1a, #b0731f);
+  box-shadow: 0 6px 16px rgba(176, 115, 31, 0.24);
+}
+
+.req-feedback {
+  align-self: flex-start;
+  max-width: min(640px, 92%);
+  margin-top: 6px;
+  padding: 6px 10px;
+  border-left: 3px solid #d97706;
+  background: #fff7ed;
+  color: #7c2d12;
+  border-radius: 6px;
+  font-size: 12px;
+  line-height: 1.6;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.req-review {
+  align-self: stretch;
+  margin-top: 10px;
+  border: 1px solid #f0d39a;
+  border-radius: 14px;
+  background: linear-gradient(180deg, #fffaf0, #ffffff);
+  padding: 12px;
+}
+
+.req-review-title {
+  font-size: 13px;
+  font-weight: 700;
+  color: #8a5a1a;
+  margin-bottom: 9px;
+}
+
+.req-preview {
+  border-radius: 12px;
+  overflow: hidden;
+  border: 1px solid #e3d4b5;
+  background: #0b1424;
+}
+
+.req-preview-canvas {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+
+.req-preview-hint {
+  margin-top: 7px;
+  font-size: 11.5px;
+  line-height: 1.65;
+  color: #7a6a4f;
+}
+
+.req-feedback-input {
+  width: 100%;
+  box-sizing: border-box;
+  margin-top: 10px;
+  border: 1px solid #e3d4b5;
+  border-radius: 9px;
+  padding: 8px 10px;
+  font: inherit;
+  font-size: 12.5px;
+  color: var(--ink);
+  background: #fff;
+}
+
+.req-feedback-input:focus {
+  outline: 2px solid rgba(217, 119, 6, 0.26);
+  border-color: #d97706;
+}
+
+.req-review-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 9px;
+}
+
+.req-review-actions .req-reopen-btn {
+  border: 1px solid #e3d4b5;
+  background: #fff;
+  color: #8a5a1a;
+}
+
+@media (max-width: 760px) {
+  .req-review {
+    padding: 9px;
+  }
+
+  .req-review-actions .btn {
+    flex: 1 1 auto;
+  }
+}

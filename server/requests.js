@@ -17,7 +17,8 @@ const path = require('path');
 const games = require('./games');
 
 const LIMIT = 200;
-const STATUSES = ['pending', 'doing', 'done', 'rejected'];
+// pending 待实现 → doing 实现中 → review 待检验（候选已生成，等管理员在页面上检验确认）→ done 已实现 / rejected 已搁置
+const STATUSES = ['pending', 'doing', 'review', 'done', 'rejected'];
 const LAYERS = ['any', 'logic', 'art', 'music', 'fx', 'gameplay', 'ui'];
 
 const LAYER_NAMES = {
@@ -56,7 +57,7 @@ function normText(v, max) {
 }
 
 function stats() {
-  const out = { total: requests.length, pending: 0, doing: 0, done: 0, rejected: 0, lastAt: 0 };
+  const out = { total: requests.length, pending: 0, doing: 0, review: 0, done: 0, rejected: 0, lastAt: 0 };
   for (const r of requests) {
     if (out[r.status] !== undefined) out[r.status]++;
     if (r.updatedAt > out.lastAt) out.lastAt = r.updatedAt;
@@ -103,9 +104,11 @@ function normalizeLoaded(saved) {
       text,
       status: STATUSES.includes(r.status) ? r.status : 'pending',
       note: normText(r.note, 500),
+      feedback: normText(r.feedback, 300),
       version: normText(r.version, 40),
       createdAt,
       updatedAt: Number.isFinite(Number(r.updatedAt)) ? Number(r.updatedAt) : createdAt,
+      confirmedAt: Number.isFinite(Number(r.confirmedAt)) ? Number(r.confirmedAt) : 0,
     });
   }
   out.sort((a, b) => a.createdAt - b.createdAt);
@@ -148,9 +151,11 @@ function create(input = {}) {
     text,
     status: 'pending',
     note: '',
+    feedback: '',
     version: '',
     createdAt: t,
     updatedAt: t,
+    confirmedAt: 0,
   };
   requests.push(r);
   while (requests.length > LIMIT) requests.shift();
@@ -176,6 +181,40 @@ function update(input = {}) {
   return { ok: true, request: clone(r), state: snapshot() };
 }
 
+/** 管理员检验通过：待检验（review）→ 已实现（done），记录确认时间 */
+function confirm(input = {}) {
+  const id = String(input.id || '');
+  const r = requests.find((x) => x.id === id);
+  if (!r) return { ok: false, error: '需求不存在（可能已被清理）' };
+  if (r.status !== 'review' && r.status !== 'doing') {
+    return { ok: false, error: `当前状态（${r.status}）不需要检验确认` };
+  }
+  r.status = 'done';
+  if (!r.note) r.note = '已由管理员检验确认采用。';
+  r.feedback = '';
+  r.confirmedAt = now();
+  r.updatedAt = r.confirmedAt;
+  save();
+  emit();
+  return { ok: true, request: clone(r), state: snapshot() };
+}
+
+/** 管理员检验不通过：待检验（review）/ 实现中（doing）→ 退回待实现（pending），并附带退回意见 */
+function reopen(input = {}) {
+  const id = String(input.id || '');
+  const r = requests.find((x) => x.id === id);
+  if (!r) return { ok: false, error: '需求不存在（可能已被清理）' };
+  if (r.status === 'done' || r.status === 'rejected') {
+    return { ok: false, error: '已完成或已搁置的需求如需继续，请重新提交或先改回待实现' };
+  }
+  r.status = 'pending';
+  r.feedback = normText(input.reason, 300) || '检验未通过，需要继续调整';
+  r.updatedAt = now();
+  save();
+  emit();
+  return { ok: true, request: clone(r), state: snapshot() };
+}
+
 function remove(input = {}) {
   const id = String(input.id || '');
   const i = requests.findIndex((x) => x.id === id);
@@ -193,7 +232,9 @@ function promptFor(list) {
   const lines = items.map((r, i) => {
     const g = r.game === '*' ? '全站' : (games.getDef(r.game) ? games.getDef(r.game).name : r.game);
     const l = LAYER_NAMES[r.layer] || r.layer;
-    return `①②③④⑤⑥⑦⑧⑨⑩`[i] ? `${'①②③④⑤⑥⑦⑧⑨⑩'[i]} [${g} · ${l}] ${r.text}` : `${i + 1}. [${g} · ${l}] ${r.text}`;
+    const fb = r.feedback ? `（退回意见：${r.feedback}）` : '';
+    const text = `[${g} · ${l}] ${r.text}${fb}`;
+    return '①②③④⑤⑥⑦⑧⑨⑩'[i] ? `${'①②③④⑤⑥⑦⑧⑨⑩'[i]} ${text}` : `${i + 1}. ${text}`;
   });
   return `改进（来自游戏创作区 · 自由迭代需求）：\n${lines.join('\n')}`;
 }
@@ -208,6 +249,8 @@ module.exports = {
   stats,
   create,
   update,
+  confirm,
+  reopen,
   remove,
   promptFor,
 };

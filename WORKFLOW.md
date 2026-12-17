@@ -182,15 +182,15 @@ GH_TOKEN=<PAT> sh scripts/github-setup.sh [owner/repo]
 改进：① 悔棋功能，需对手同意 ② 增加聊天框 ③ 背景换成水墨风，连珠改成 4 连
 ```
 
-助手步骤（1.5.0 起需求也可以直接来自创作区「💬 自由迭代」对话框，不一定要粘贴到聊天窗口）：
-0. 可选：`sh scripts/requests.sh list` / `sh scripts/requests.sh prompt` 拉取线上创作区里的自然语言需求（自动加载根目录 `.env` 的 `PUBLIC_BASE_URL` / `UPDATE_TOKEN`）；没有新需求就按用户在聊天窗口给的「改进：①…②…」执行。
-1. 拆需求 → 改本地代码（调参型需求可引导用户直接在创作区完成；新增可调项则扩展 `server/generator.js`、`server/studio.js`、`public/studio.js`；新增玩法按阶段 1A 加插件；新增外观类可调项优先用插件 `fields` + `catalog` 下发，前端按需渲染）。
+助手步骤（1.5.0 起需求也可以直接来自创作区「💬 自由迭代」对话框，不一定要粘贴到聊天窗口；1.6.0 起改为「定时自动接单 + 待检验确认」）：
+0. 拉取需求（1.6.0 自动路径）：WorkBuddy 定时自动化「网页联机游戏工作台 · 自由迭代需求自动处理」每小时整点运行，执行 `sh scripts/requests.sh list`：没有 `status=pending` 的需求就直接结束；有则逐条处理。也可由用户点「复制待办指令」或直接发「改进：①…②…」立即触发。
+1. 拆需求 → 改本地代码（调参型需求可引导用户直接在创作区完成；新增可调项则扩展 `server/generator.js`、`server/studio.js`、`public/studio.js`；新增玩法按阶段 1A 加插件；新增外观类可调项优先用插件 `fields` + `catalog` 下发，前端按需渲染）。开始处理时先 `sh scripts/requests.sh doing <id> "已接单"`。
 2. `npm test` 回归；涉及前端/布局时再跑 `node test/browser-e2e.js`；同步更新 `README.md` / `WORKFLOW.md` / 插件清单。
 3. 更新版本号与 `CHANGELOG.md`，`git add -A && git commit`。
 4. `sh scripts/publish.sh`（根目录 `.env` 已含 `PUBLIC_BASE_URL` / `UPDATE_TOKEN` 时直接执行；否则 `GH_TOKEN=… PUBLIC_BASE_URL=https://<域名> UPDATE_TOKEN=<令牌> sh scripts/publish.sh`）。
 5. 脚本推送 → `POST /api/admin/update` 触发立即检查 → 轮询 `GET /api/version` 直到线上 commit 等于本地 `HEAD`（最长 90s）。回报改动清单并提示「刷新网址即可」。
 6. `CHANGELOG.md` 记录本轮全部改动（含用户原话要点）。
-7. 回填需求状态：`sh scripts/requests.sh done <id> "实现说明" <版本>`（批量需求逐条回填；`doing` / `reopen` / `reject` / `drop` 同理）。服务端广播 `studio-requests`，管理端页面实时显示「已实现 · vX.X.X」与说明，闭环完成。
+7. 回填需求状态（1.6.0 起先待检验）：`sh scripts/requests.sh review <id> "实现说明（怎么检验）" <版本>` 把需求标为「待检验」——管理端卡片会渲染候选预览（贪吃蛇类需求自动展示五行皮肤动画预览）与实现说明；由用户在卡片上点「✓ 确认采用」（`POST /api/studio/requests/confirm`）后才变成「已实现 · vX.X.X」，或点「↺ 退回修改」附意见回到 `pending`（`feedback` 会显示在卡片并写入下次待办指令）。视觉/体验/玩法类改动一律先 `review`，仅纯内部修复、无需用户拍板时才可直接 `done`；无法完成用 `reopen` 写原因。服务端广播 `studio-requests`，管理端页面实时同步。
 
 自动更新链路：
 
@@ -212,6 +212,11 @@ push 到 GitHub main
 本轮已落地改进（1.4.0）：
 - 「客户端只有联机大厅的内容，工作台才能更改游戏内容」→ 访客默认只渲染联机大厅（创作区 / 链路监控 / 创作区导航均通过 `body:not(.admin-mode)` 隐藏）；管理员访问 `/?admin=1` 输入 `UPDATE_TOKEN`，经 `POST /api/admin/login` 校验通过后写入 `localStorage.wb_admin` 并给 `<body>` 加 `admin-mode`；顶栏「退出管理」清除令牌回到纯大厅；同时 `POST /api/studio/generate|apply|reset|logic`、`/api/ops` 与 `/api/admin/*` 全部校验 `x-update-token`，访客绕过页面直接请求返回 401（`GET /api/studio`、`GET /api/lobby` 保持公开只读）。
 - 「进入某个游戏类型房间后，联机大厅显示在线人数，方便确定加入哪个游戏」→ `RoomManager.lobbySummary()` + `GET /api/lobby` + Socket 事件 `lobby-stats`（新连接即发、建房/加入/开局/结算/离开/掉线/重连/解散等节点实时推送，由 `_notifyLobby()` 触发）；前端每张玩法卡显示「在线 N 人 · 可加入 M 间」，大厅新增「在线房间 · 等待加入」列表显示房号 / 房主昵称 / 规则摘要，点「加入房间」即可入座，未填昵称会提示先填。
+
+本轮已落地改进（1.6.0）：
+- 「这条命令是否正在执行？如果没有，实现这种命令解决的路径搭建」→ 需求状态机增加 `review`（待检验），新增 `POST /api/studio/requests/confirm` / `reopen`（`adminGuard`）；创建 WorkBuddy 定时自动化（`FREQ=HOURLY;INTERVAL=1`，工作目录本项目）每小时自动 `requests.sh list` 拉取 `pending` 需求 → 实现 → 测试 → 提交 → `publish.sh` → `requests.sh review` 回填待检验，管理端实时收到；页面提交提示与文案同步；`scripts/requests.sh` 新增 `review` / `confirm`，`reopen` 支持退回原因并在 `list` 与待办指令中展示 `feedback`。
+- 「先检验再确定更新」→ 待检验需求在「💬 自由迭代」渲染检验卡片：`public/requests.js` 用 Canvas 并排动画预览金/木/水/火/土 5 套皮肤（拖尾、外发光、流光彗星），管理员可填不满意原因并「退回修改」或「确认采用」；确认后卡片收起、状态变已实现并记录 `confirmedAt`。
+- 需求本体「以金木水火土为设计灵感、每次进入随机选择、华丽、带拖尾和流光特效」→ `server/games/snake.js` `SKINS` 改为五行 5 套（金 · 鎏金 / 木 · 青森 / 水 · 沧澜 / 火 · 赤焰 / 土 · 磐岩，含 `trail / aura / element` 字段），默认皮肤 `random` 在引擎创建时随机解析（快照 `skin` 为实际皮肤、`skinChoice` 为配置值），旧 id 别名映射；`public/client.js` `drawSnake` 重写：拖尾残影、蛇身外发光渐变、沿身体流动的流光彗星、五行元素粒子、氛围光晕；房间内「蛇皮肤」下拉可本地覆盖体验全部五行；`public/requests.js` 检验卡片内置同款缩略预览。
 
 本轮已落地改进（1.5.0）：
 - 「游戏创作区要有更多自由度（比如贪吃蛇增设不同皮肤），预设不实际，所以创作区对应位置增加对话框，我可以自由地让你改动迭代对应游戏，然后你对接到代码中实现」→ 新增 `server/requests.js` 需求池（`data/requests.json` 持久化，自动更新不覆盖）+ 5 个受保护接口（列表 / 待办指令 / 提交 / 回填状态 / 删除）+ Socket `studio-requests` 实时广播；创作区新增「💬 自由迭代」页签（`public/requests.js` 对话气泡、复制待办指令、状态回填展示）与四层创作面板共 5 个「就此提需求」快捷入口（自动带层级 / 当前游戏）；`scripts/requests.sh` 让助手 `list`/`prompt` 拉需求、`done` 回填实现，形成不依赖预设的闭环。

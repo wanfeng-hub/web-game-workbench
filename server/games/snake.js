@@ -18,18 +18,73 @@ const SEATS = ['青蛇', '橙蛇'];
 const REASONS = { wall: '撞墙出局', self: '撞到自己', body: '撞上对手', headon: '迎头相撞' };
 
 /**
- * 皮肤方案（1.5.0 首个「自由迭代需求」案例）
+ * 五行皮肤方案（1.6.0 自由迭代需求：金木水火土 + 随机选择 + 拖尾流光）
  * 服务端只下发 skin id，具体配色随 /api/catalog 下发；玩家可在房间内本地覆盖，不影响判定。
- * 新增皮肤只需在此追加一项：创作区底层逻辑表单、预设、目录与前端渲染自动适配。
+ * - element 供前端绘制元素粒子（metal/wood/water/fire/earth）
+ * - snakes/head/food/glow/grid 兼容旧结构；trail/aura 供拖尾与光晕使用
+ * - 默认可选 random：每个房间引擎创建时随机解析为五行之一（双方看到同一套），每次进入随机
  */
 const SKINS = [
-  { id: 'classic', name: '经典青橙', snakes: ['#22d3ee', '#fb923c'], head: '#ffffff', food: ['#ffd0c0', '#ff6b5d', '#c32222'], glow: '#ff5d5d', grid: 'rgba(255,255,255,0.035)' },
-  { id: 'neon', name: '霓虹紫绿', snakes: ['#a855f7', '#4ade80'], head: '#f5f0ff', food: ['#fef3c7', '#facc15', '#ca8a04'], glow: '#facc15', grid: 'rgba(168,85,247,0.075)' },
-  { id: 'lava', name: '熔岩红金', snakes: ['#ef4444', '#f59e0b'], head: '#fff4e6', food: ['#ffedd5', '#fb923c', '#b91c1c'], glow: '#fb923c', grid: 'rgba(239,68,68,0.075)' },
-  { id: 'ocean', name: '深海蓝白', snakes: ['#38bdf8', '#e2e8f0'], head: '#ffffff', food: ['#d1fae5', '#34d399', '#047857'], glow: '#34d399', grid: 'rgba(56,189,248,0.065)' },
-  { id: 'mono', name: '极简黑白', snakes: ['#334155', '#94a3b8'], head: '#ffffff', food: ['#ffffff', '#cbd5e1', '#334155'], glow: '#ffffff', grid: 'rgba(255,255,255,0.05)' },
+  {
+    id: 'jin', element: 'metal', name: '金 · 鎏金',
+    snakes: ['#ffd166', '#e2e8f0'], head: '#fffbea',
+    food: ['#fff7d6', '#fbbf24', '#b45309'],
+    glow: '#ffd166', grid: 'rgba(255,209,102,0.07)',
+    trail: ['#ffe08a', '#dbe7f5'], aura: 'rgba(255,209,102,0.16)',
+  },
+  {
+    id: 'mu', element: 'wood', name: '木 · 青森',
+    snakes: ['#34d399', '#a3e635'], head: '#f0fff4',
+    food: ['#ecfccb', '#84cc16', '#166534'],
+    glow: '#4ade80', grid: 'rgba(52,211,153,0.07)',
+    trail: ['#6ee7b7', '#bef264'], aura: 'rgba(52,211,153,0.16)',
+  },
+  {
+    id: 'shui', element: 'water', name: '水 · 沧澜',
+    snakes: ['#38bdf8', '#818cf8'], head: '#e0f7ff',
+    food: ['#cffafe', '#22d3ee', '#0369a1'],
+    glow: '#22d3ee', grid: 'rgba(56,189,248,0.07)',
+    trail: ['#7dd3fc', '#a5b4fc'], aura: 'rgba(56,189,248,0.16)',
+  },
+  {
+    id: 'huo', element: 'fire', name: '火 · 赤焰',
+    snakes: ['#fb7185', '#fb923c'], head: '#fff1e6',
+    food: ['#ffedd5', '#f97316', '#b91c1c'],
+    glow: '#fb923c', grid: 'rgba(251,113,133,0.075)',
+    trail: ['#ff8a5c', '#fde047'], aura: 'rgba(251,113,133,0.17)',
+  },
+  {
+    id: 'tu', element: 'earth', name: '土 · 磐岩',
+    snakes: ['#d6a25f', '#a8a29e'], head: '#fff8ec',
+    food: ['#fef3c7', '#d97706', '#78350f'],
+    glow: '#d6a25f', grid: 'rgba(214,162,95,0.07)',
+    trail: ['#e7c08b', '#d6d3d1'], aura: 'rgba(214,162,95,0.15)',
+  },
 ];
 const SKIN_IDS = SKINS.map((s) => s.id);
+const RANDOM_SKIN = 'random';
+const SKIN_CHOICES = [RANDOM_SKIN, ...SKIN_IDS];
+/** 1.5.0 旧皮肤 id 的兼容别名（旧配置 / 旧本地覆盖平滑迁移到五行） */
+const SKIN_ALIASES = { classic: 'jin', neon: 'mu', lava: 'huo', ocean: 'shui', mono: 'tu' };
+
+function normSkinId(v) {
+  const s = String(v === undefined || v === null ? '' : v);
+  if (SKIN_CHOICES.includes(s)) return s;
+  if (SKIN_ALIASES[s]) return SKIN_ALIASES[s];
+  return '';
+}
+
+function resolveSkin(choice) {
+  const c = normSkinId(choice) || RANDOM_SKIN;
+  if (c === RANDOM_SKIN) return SKIN_IDS[Math.floor(Math.random() * SKIN_IDS.length)];
+  return c;
+}
+
+function skinNameOf(choice) {
+  const c = normSkinId(choice) || RANDOM_SKIN;
+  if (c === RANDOM_SKIN) return '随机五行';
+  return (SKINS.find((s) => s.id === c) || SKINS[0]).name;
+}
 
 function mulberry32(a) {
   return function () {
@@ -66,7 +121,9 @@ class SnakeGame {
     this.rows = size;
     this.size = size;
     this.wrap = cfg.wrap ? 1 : 0;
-    this.skin = SKIN_IDS.includes(String(cfg.skin)) ? String(cfg.skin) : 'classic';
+    this.skinChoice = normSkinId(cfg.skin) || RANDOM_SKIN;
+    // 每次创建引擎（进入房间 / 重开）都重新随机：随机五行保证同房双方看到同一套皮肤
+    this.skin = resolveSkin(this.skinChoice);
     this.speedMs = Number(cfg.speedMs) || 150;
     this.tickMs = this.speedMs;
     const seed = Number.isFinite(Number(cfg.rngSeed)) ? Number(cfg.rngSeed) : ((Date.now() & 0x7fffffff) ^ Math.floor(Math.random() * 1e9));
@@ -247,6 +304,7 @@ class SnakeGame {
       winLine: [],
       wrap: this.wrap,
       skin: this.skin,
+      skinChoice: this.skinChoice,
       speedMs: this.speedMs,
       tickMs: this.tickMs,
       eatSeq: this.eatSeq,
@@ -312,18 +370,19 @@ const def = {
       key: 'skin',
       label: '默认皮肤（玩家可在房间内自行覆盖）',
       type: 'select',
-      options: SKINS.map((s) => ({ id: s.id, name: s.name })),
+      options: SKIN_CHOICES.map((id) => ({ id, name: id === RANDOM_SKIN ? '随机五行（每次进入随机）' : skinNameOf(id) })),
     },
   ],
   skins: SKINS,
   presets: [
-    { id: 'classic', name: '经典 19×19 · 150ms · 撞墙', cfg: { size: 19, speedMs: 150, wrap: 0, skin: 'classic' } },
-    { id: 'fast', name: '极速 17×17 · 100ms · 撞墙', cfg: { size: 17, speedMs: 100, wrap: 0, skin: 'neon' } },
-    { id: 'wrap', name: '穿墙 19×19 · 160ms · 环绕', cfg: { size: 19, speedMs: 160, wrap: 1, skin: 'ocean' } },
-    { id: 'chill', name: '休闲 21×21 · 220ms · 穿墙', cfg: { size: 21, speedMs: 220, wrap: 1, skin: 'mono' } },
-    { id: 'lava', name: '熔岩 17×17 · 130ms · 撞墙', cfg: { size: 17, speedMs: 130, wrap: 0, skin: 'lava' } },
+    { id: 'classic', name: '经典 19×19 · 150ms · 撞墙 · 随机五行', cfg: { size: 19, speedMs: 150, wrap: 0, skin: 'random' } },
+    { id: 'fast', name: '极速 17×17 · 100ms · 撞墙 · 金', cfg: { size: 17, speedMs: 100, wrap: 0, skin: 'jin' } },
+    { id: 'wrap', name: '穿墙 19×19 · 160ms · 环绕 · 水', cfg: { size: 19, speedMs: 160, wrap: 1, skin: 'shui' } },
+    { id: 'chill', name: '休闲 21×21 · 220ms · 穿墙 · 木', cfg: { size: 21, speedMs: 220, wrap: 1, skin: 'mu' } },
+    { id: 'lava', name: '赤焰 17×17 · 130ms · 撞墙 · 火', cfg: { size: 17, speedMs: 130, wrap: 0, skin: 'huo' } },
+    { id: 'earth', name: '磐岩 19×19 · 200ms · 撞墙 · 土', cfg: { size: 19, speedMs: 200, wrap: 0, skin: 'tu' } },
   ],
-  defaults: { size: 19, speedMs: 150, wrap: 0, skin: 'classic' },
+  defaults: { size: 19, speedMs: 150, wrap: 0, skin: 'random' },
   sanitize(input, base) {
     const b = { ...def.defaults, ...(base && typeof base === 'object' ? base : {}) };
     const src = input && typeof input === 'object' ? input : {};
@@ -332,15 +391,16 @@ const def = {
     const size = Number(src.size);
     const speedMs = Number(src.speedMs);
     const wrap = Number(src.wrap);
+    const skin = normSkinId(src.skin) || normSkinId(b.skin) || def.defaults.skin;
     return {
       size: sizes.includes(size) ? size : b.size,
       speedMs: speeds.includes(speedMs) ? speedMs : b.speedMs,
       wrap: wrap === 0 ? 0 : wrap === 1 ? 1 : b.wrap ? 1 : 0,
-      skin: SKIN_IDS.includes(String(src.skin)) ? String(src.skin) : SKIN_IDS.includes(b.skin) ? b.skin : 'classic',
+      skin,
     };
   },
   describe(cfg) {
-    const skinName = (SKINS.find((s) => s.id === cfg.skin) || SKINS[0]).name;
+    const skinName = skinNameOf(cfg && cfg.skin);
     return `${cfg.size}×${cfg.size} 棋盘 · ${cfg.speedMs}ms/步 · ${cfg.wrap ? '可穿墙环绕' : '撞墙出局'} · ${skinName}皮肤 · 吃果生长`;
   },
   createEngine(cfg) {
@@ -351,4 +411,4 @@ const def = {
   },
 };
 
-module.exports = { SnakeGame, def, normDir, SKINS, SKIN_IDS };
+module.exports = { SnakeGame, def, normDir, SKINS, SKIN_IDS, SKIN_CHOICES, RANDOM_SKIN, SKIN_ALIASES, normSkinId, resolveSkin, skinNameOf };
