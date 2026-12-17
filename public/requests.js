@@ -15,6 +15,8 @@
   var logicGame = 'gomoku';
   var previews = [];
   var previewTimer = null;
+  var runnerState = null;
+  var runnerTimer = null;
 
   var LAYER_NAMES = {
     any: '整体 / 不限', logic: '底层规则', art: '美术资源', music: '音乐音效',
@@ -164,6 +166,35 @@
     }, 100);
   }
 
+  /* --------------------------- 即时执行器在线状态 --------------------------- */
+
+  function renderRunner(r) {
+    runnerState = r || { online: false };
+    var el = $('reqRunner');
+    if (!el) return;
+    var online = !!runnerState.online;
+    el.classList.toggle('online', online);
+    el.classList.toggle('busy', online && !!runnerState.busy);
+    el.classList.toggle('offline', !online);
+    if (!online) {
+      el.textContent = '⏱ 即时执行器离线 · 每小时定时任务兜底';
+      el.title = '本机即时执行器（scripts/wait-request.js）未在运行：提交的需求仍在队列里，由每小时整点的定时任务兜底处理。';
+    } else if (runnerState.busy) {
+      el.textContent = '⚡ 即时执行器：正在加工' + (runnerState.note ? '（' + runnerState.note + '）' : '');
+      el.title = '即时执行器已接单，正在改代码/测试/发布。';
+    } else {
+      el.textContent = '⚡ 即时执行器：在线 · 提交即处理';
+      el.title = '本机即时执行器每 3 秒轮询待实现需求：提交后几秒内自动接单加工。';
+    }
+  }
+
+  function refreshRunner() {
+    return api('/api/studio/runner').then(function (d) {
+      renderRunner(d && d.runner);
+      return d && d.runner;
+    }).catch(function () {});
+  }
+
   /* ------------------------------ 下拉框 ------------------------------ */
 
   function buildSelects() {
@@ -304,8 +335,11 @@
       text: text,
     }).then(function () {
       input.value = '';
-      if (msg) msg.textContent = '需求已入队：助手定时任务每小时自动拉取（急用可点「复制待办指令」立即发我）；实现后会先回到「待检验」，你预览确认后才正式更新。';
-      toast('需求已提交', 'ok');
+      var online = runnerState && runnerState.online;
+      if (msg) msg.textContent = online
+        ? '需求已提交：即时执行器已收到，几秒内自动接单加工（状态即将变为「实现中」）；完成后先回到「待检验」，你预览确认后才正式更新。'
+        : '需求已提交：即时执行器当前离线，已排入每小时定时任务队列（急用可点「复制待办指令」立即发我）；完成后先回到「待检验」。';
+      toast(online ? '需求已提交，正在自动加工' : '需求已提交', 'ok');
       return load();
     }).catch(function (e) {
       if (msg) msg.textContent = '提交失败：' + e.message;
@@ -442,6 +476,9 @@
       }
     }).catch(function () {});
     load().catch(function () {});
+    refreshRunner();
+    if (runnerTimer) clearInterval(runnerTimer);
+    runnerTimer = setInterval(refreshRunner, 4000);
     if (timer) clearInterval(timer);
     timer = setInterval(function () {
       var ae = document.activeElement;
@@ -453,17 +490,22 @@
   function stop() {
     started = false;
     if (timer) { clearInterval(timer); timer = null; }
+    if (runnerTimer) { clearInterval(runnerTimer); runnerTimer = null; }
   }
 
   function attachSocket(s) {
     socket = s;
-    if (socket) socket.on('studio-requests', function (data) { if (started) render(data); });
+    if (socket) {
+      socket.on('studio-requests', function (data) { if (started) render(data); });
+      socket.on('runner-status', function (data) { if (started) renderRunner(data); });
+    }
   }
 
   window.RequestDesk = {
     start: start,
     stop: stop,
     load: load,
+    refreshRunner: refreshRunner,
     launch: launch,
     render: render,
     onLogicGame: onLogicGame,

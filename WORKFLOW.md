@@ -183,7 +183,7 @@ GH_TOKEN=<PAT> sh scripts/github-setup.sh [owner/repo]
 ```
 
 助手步骤（1.5.0 起需求也可以直接来自创作区「💬 自由迭代」对话框，不一定要粘贴到聊天窗口；1.6.0 起改为「定时自动接单 + 待检验确认」）：
-0. 拉取需求（1.6.0 自动路径）：WorkBuddy 定时自动化「网页联机游戏工作台 · 自由迭代需求自动处理」每小时整点运行，执行 `sh scripts/requests.sh list`：没有 `status=pending` 的需求就直接结束；有则逐条处理。也可由用户点「复制待办指令」或直接发「改进：①…②…」立即触发。
+0. 拉取并接单需求（1.8.0 起默认「秒级即时执行器」）：用户点击创作区「提交需求」→ 服务端写入 `data/requests.json`（pending）；本机 `node scripts/wait-request.js` 每 3 秒轮询 `GET /api/studio/requests`，命中 pending 立刻退出唤醒挂着它的会话助手，助手先 `sh scripts/requests.sh doing <id> "已接单"` 再接第 1 步。执行器每 2 轮向 `POST /api/studio/runner` 上报心跳，页面显示「⚡ 即时执行器：在线 · 提交即处理 / 正在加工」，离线时显示「⏱ 即时执行器离线 · 每小时定时任务兜底」。兜底路径：WorkBuddy 定时自动化「网页联机游戏工作台 · 自由迭代需求自动处理」每小时整点运行，执行 `sh scripts/requests.sh list`：没有 `status=pending` 的需求就直接结束（若发现超过 15 分钟未更新的 `[doing]`，先 `reopen` 成 pending 再处理）；有则逐条处理。也可由用户点「复制待办指令」或直接发「改进：①…②…」立即触发。
 1. 拆需求 → 改本地代码（调参型需求可引导用户直接在创作区完成；新增可调项则扩展 `server/generator.js`、`server/studio.js`、`public/studio.js`；新增玩法按阶段 1A 加插件；新增外观类可调项优先用插件 `fields` + `catalog` 下发，前端按需渲染）。开始处理时先 `sh scripts/requests.sh doing <id> "已接单"`。
 2. `npm test` 回归；涉及前端/布局时再跑 `node test/browser-e2e.js`；同步更新 `README.md` / `WORKFLOW.md` / 插件清单。
 3. 更新版本号与 `CHANGELOG.md`，`git add -A && git commit`。

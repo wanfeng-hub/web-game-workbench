@@ -2264,3 +2264,59 @@ body:not(.admin-mode) .lobby-main {
     flex: 1 1 auto;
   }
 }
+
+/* ------------------------------ 即时执行器在线徽标 ------------------------------ */
+
+.req-runner {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 10px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  font-weight: 600;
+  line-height: 1.6;
+  white-space: nowrap;
+  border: 1px solid var(--line);
+  background: #f4f6fa;
+  color: var(--muted);
+}
+
+.req-runner.online {
+  border-color: rgba(18, 160, 90, 0.35);
+  background: #e9f9f0;
+  color: #0f7a45;
+}
+
+.req-runner.online::before {
+  content: '';
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #12a05a;
+  box-shadow: 0 0 0 3px rgba(18, 160, 90, 0.18);
+}
+
+.req-runner.busy {
+  border-color: rgba(217, 119, 6, 0.4);
+  background: #fff6e6;
+  color: #92540a;
+}
+
+.req-runner.busy::before {
+  background: #d97706;
+  box-shadow: 0 0 0 3px rgba(217, 119, 6, 0.2);
+  animation: reqRunnerPulse 1s ease-in-out infinite;
+}
+
+@keyframes reqRunnerPulse {
+  0%, 100% { transform: scale(1); opacity: 1; }
+  50% { transform: scale(1.35); opacity: 0.55; }
+}
+
+@media (max-width: 760px) {
+  .req-runner {
+    white-space: normal;
+    font-size: 11px;
+  }
+}

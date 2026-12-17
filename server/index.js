@@ -28,6 +28,20 @@ function adminGuard(req, res, next) {
 function startServer(options = {}) {
   const startedAt = Date.now();
   let io = null;
+  // 即时执行器（本机 wait-request.js）在线状态：超过 15 秒无心跳即视为离线
+  const RUNNER_TTL_MS = 15000;
+  const runnerState = { lastSeen: 0, busy: false, note: '', host: '', startedAt: 0 };
+  function runnerSnapshot() {
+    const online = runnerState.lastSeen > 0 && Date.now() - runnerState.lastSeen < RUNNER_TTL_MS;
+    return {
+      online,
+      lastSeen: runnerState.lastSeen,
+      busy: online && !!runnerState.busy,
+      note: runnerState.note || '',
+      host: runnerState.host || '',
+      startedAt: runnerState.startedAt || 0,
+    };
+  }
 
   studio.init({
     file: options.studioFile,
@@ -161,6 +175,29 @@ function startServer(options = {}) {
     if (!r.ok) return res.status(400).json(r);
     const restarted = manager.applyLogic(r.game);
     return res.json({ ok: true, game: r.game, cfg: r.cfg, summary: r.summary, restarted, state: r.state });
+  });
+
+  /* ------------------------ 即时执行器（本地监听进程心跳，仅管理员） ------------------------ */
+  // 创作区「提交需求」不再只落盘等每小时定时任务：本机运行的 wait-request.js 每几秒轮询待实现需求，
+  // 发现后退出并唤醒本会话助手立即接单改代码。它通过心跳上报在线状态，页面据此显示「即时执行器：在线」。
+
+  app.get('/api/studio/runner', adminGuard, (req, res) => {
+    res.json({ ok: true, runner: runnerSnapshot() });
+  });
+
+  app.post('/api/studio/runner', adminGuard, (req, res) => {
+    const body = req.body || {};
+    const before = runnerSnapshot();
+    runnerState.lastSeen = Date.now();
+    if (body.busy !== undefined) runnerState.busy = !!body.busy;
+    if (body.note !== undefined) runnerState.note = String(body.note).slice(0, 120);
+    if (body.host !== undefined) runnerState.host = String(body.host).slice(0, 60);
+    if (body.startedAt !== undefined) runnerState.startedAt = Number(body.startedAt) || 0;
+    const snap = runnerSnapshot();
+    if (io && (snap.online !== before.online || snap.busy !== before.busy || snap.note !== before.note)) {
+      io.emit('runner-status', snap);
+    }
+    res.json({ ok: true, runner: snap });
   });
 
   /* ------------------------------- 自由迭代需求（仅管理员） ------------------------------- */

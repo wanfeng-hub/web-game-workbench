@@ -325,6 +325,17 @@ class CDP {
     eqChecked(await evaluate(`document.querySelectorAll('#reqLayer option').length`), 7, '改动层级下拉含 7 个选项');
     ok((await evaluate(`document.querySelectorAll('#reqThread .req-empty').length`)) === 1, '空状态提示：还没有提过需求');
     inc(await evaluate(`document.getElementById('reqStats').textContent`), '待实现 0 条', '初始统计为待实现 0 条');
+    ok((await evaluate(`document.getElementById('reqRunner') !== null`)) === true, '需求面板显示即时执行器状态徽标');
+    await waitFor(async () => (await evaluate(`document.getElementById('reqRunner').classList.contains('offline')`)) === true, 5000, '无心跳时徽标显示离线');
+    inc(await evaluate(`document.getElementById('reqRunner').textContent`), '离线', '离线文案提示定时任务兜底');
+    // 模拟本机 wait-request.js 心跳：页面通过 Socket runner-status 变为在线
+    await fetch(base + '/api/studio/runner', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-update-token': 'e2e-admin-token' },
+      body: JSON.stringify({ busy: false, note: '监听中', host: 'e2e-host' }),
+    });
+    await waitFor(async () => (await evaluate(`document.getElementById('reqRunner').classList.contains('online')`)) === true, 6000, '心跳后徽标实时变为在线（无需刷新）');
+    inc(await evaluate(`document.getElementById('reqRunner').textContent`), '在线 · 提交即处理', '在线徽标文案');
     await evaluate(`(() => { const g = document.getElementById('reqGame'); g.value = 'snake'; const l = document.getElementById('reqLayer'); l.value = 'gameplay'; const t = document.getElementById('reqInput'); t.value = '增设不同皮肤，玩家进房后可自己选'; t.dispatchEvent(new Event('input', { bubbles: true })); })()`);
     await evaluate(`document.getElementById('reqSendBtn').click()`);
     await waitFor(async () => (await evaluate(`document.querySelectorAll('#reqThread .req-item').length`)) === 1, 6000, '提交需求后对话列表出现 1 条');
@@ -333,6 +344,14 @@ class CDP {
     inc(await evaluate(`document.querySelector('#reqThread .req-status').textContent`), '待实现', '气泡显示待实现状态');
     inc(await evaluate(`document.getElementById('reqStats').textContent`), '待实现 1 条', '统计更新为待实现 1 条');
     eqChecked(await evaluate(`document.getElementById('reqInput').value`), '', '提交后清空输入框');
+    inc(await evaluate(`document.getElementById('reqMsg').textContent`), '自动接单', '执行器在线时提交提示会说明立即自动接单');
+    await fetch(base + '/api/studio/runner', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-update-token': 'e2e-admin-token' },
+      body: JSON.stringify({ busy: true, note: '已接单测试' }),
+    });
+    await waitFor(async () => (await evaluate(`document.getElementById('reqRunner').classList.contains('busy')`)) === true, 6000, '心跳 busy 后徽标显示正在加工');
+    inc(await evaluate(`document.getElementById('reqRunner').textContent`), '正在加工', '加工中徽标文案');
     const reqApi = await (await fetch(base + '/api/studio/requests', { headers: { 'x-update-token': 'e2e-admin-token' } })).json();
     ok(reqApi.ok && reqApi.requests.length === 1 && reqApi.requests[0].game === 'snake', '服务端已持久化该需求且目标为双人贪吃蛇');
     await evaluate(`document.getElementById('reqCopyBtn').click()`);
@@ -422,7 +441,7 @@ class CDP {
     await sleep(600);
 
     step('桌面 1440 初始页面检查（管理模式）');
-    ok((await evaluate(`document.getElementById('versionBadge').textContent`)).indexOf('v1.7.0') === 0, '顶栏显示版本 v1.7.0');
+    ok((await evaluate(`document.getElementById('versionBadge').textContent`)).indexOf('v1.8.0') === 0, '顶栏显示版本 v1.8.0');
     inc(await evaluate(`document.getElementById('connText').textContent`), '已连接', 'Socket 连接状态显示已连接');
     ok((await evaluate(`document.getElementById('lobbyHome').classList.contains('hidden')`)) === false, '默认展示大厅');
     ok((await evaluate(`document.getElementById('roomView').classList.contains('hidden')`)) === true, '默认隐藏房间视图');

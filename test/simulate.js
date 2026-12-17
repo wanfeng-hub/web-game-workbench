@@ -801,7 +801,7 @@ async function testServer() {
     const health = await http.getJson('/health');
     eq(health.status, 200, '/health 返回 200');
     eq(health.body.ok, true, '/health ok=true');
-    inc(health.body.version, '1.7.0', '/health 版本为 1.7.0');
+    inc(health.body.version, '1.8.0', '/health 版本为 1.8.0');
     eq(health.body.autoUpdate, false, '测试实例关闭自动更新');
 
     const ver = await http.getJson('/api/version');
@@ -1145,6 +1145,10 @@ async function testServer() {
     eq(reqConfirm401.status, 401, '确认采用接口对访客返回 401');
     const reqReopen401 = await http.postJson('/api/studio/requests/reopen', { id: 'x' });
     eq(reqReopen401.status, 401, '退回修改接口对访客返回 401');
+    const runnerGet401 = await http.getJson('/api/studio/runner');
+    eq(runnerGet401.status, 401, '即时执行器状态对访客返回 401');
+    const runnerPost401 = await http.postJson('/api/studio/runner', { busy: false });
+    eq(runnerPost401.status, 401, '即时执行器心跳对访客返回 401');
     // 访客可读、可看大厅
     const studioRead = await http.getJson('/api/studio');
     eq(studioRead.status, 200, '创作区配置读取保持公开（访客渲染已采用外观）');
@@ -1172,6 +1176,21 @@ async function testServer() {
     const reqListOk = await http.getJson('/api/studio/requests', { 'x-update-token': 'test-secret' });
     eq(reqListOk.status, 200, '带令牌可读需求列表');
     eq(reqListOk.body.stats.total, 1, '带令牌看到持久化的需求');
+    // 即时执行器（需求监听）心跳：页面据此显示「在线 · 提交即处理」
+    const runner0 = await http.getJson('/api/studio/runner', { 'x-update-token': 'test-secret' });
+    eq(runner0.status, 200, '带令牌可读即时执行器状态');
+    eq(runner0.body.runner.online, false, '未上报心跳时即时执行器离线');
+    const hb1 = await http.postJson('/api/studio/runner', { busy: false, note: '监听中', host: 'test-host' }, { 'x-update-token': 'test-secret' });
+    eq(hb1.status, 200, '即时执行器心跳上报成功');
+    eq(hb1.body.runner.online, true, '心跳后即时执行器在线');
+    eq(hb1.body.runner.busy, false, '等待态 busy=false');
+    eq(hb1.body.runner.note, '监听中', '心跳带备注');
+    eq(hb1.body.runner.host, 'test-host', '心跳带主机名');
+    const hb2 = await http.postJson('/api/studio/runner', { busy: true, note: '已接单 req-abc' }, { 'x-update-token': 'test-secret' });
+    eq(hb2.body.runner.busy, true, '接单后 busy=true');
+    inc(hb2.body.runner.note, 'req-abc', '接单备注带回需求 id');
+    const runner1 = await http.getJson('/api/studio/runner', { 'x-update-token': 'test-secret' });
+    eq(runner1.body.runner.online && runner1.body.runner.busy, true, '状态接口反映在线且正在加工');
     delete process.env.UPDATE_TOKEN;
 
     /* ----------------------------- 联机：五子棋全流程 ----------------------------- */

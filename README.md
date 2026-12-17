@@ -6,7 +6,7 @@
 **管理入口**：<https://qfrjpuzmewyx.sealoshzh.site/?admin=1>（令牌为部署时设置的 `UPDATE_TOKEN`）
 
 - **01 联机大厅 · 匹配链接区**：游戏类型卡片（5 种玩法，每张卡实时显示该游戏在线人数与可加入房间数）→ 创建房间 / 快速匹配 / 6 位房号加入 / 「在线房间」列表一键加入 → 复制 `?room=CODE` 分享链接 → 双方准备 → 对局 → 结算 → 再来一局。
-- **02 游戏创作区（仅管理员）**：底层逻辑（按游戏分页签的动态表单）、美术资源、音乐音效、特效氛围四层，全部支持 **生成候选 → 预览/试听 → 采用替换**，采用后实时广播到所有在线页面并持久化；新增 **💬 自由迭代** 需求对话框——预设列不全的想法，用自然语言写下「针对哪个游戏 / 哪一层 / 想改成什么」即可；需求提交后进入队列，由**定时助手任务每小时自动拉取**（或复制待办指令立即发我）→ 改代码 → 测试 → 发布 → 先回填「待检验」，页面给出候选预览，**管理员确认采用后才标为已实现**，不满意可附意见退回修改。当前案例：**双人贪吃蛇五行元素皮肤（金木水火土，蛇身为刃甲 / 藤叶 / 水带 / 焰带 / 磐岩元素造型，每次进入随机 + 拖尾流光）**。右侧（窄屏自动堆叠到下方）是「运行链路监控与调节」面板，同样仅管理员可见。
+- **02 游戏创作区（仅管理员）**：底层逻辑（按游戏分页签的动态表单）、美术资源、音乐音效、特效氛围四层，全部支持 **生成候选 → 预览/试听 → 采用替换**，采用后实时广播到所有在线页面并持久化；新增 **💬 自由迭代** 需求对话框——预设列不全的想法，用自然语言写下「针对哪个游戏 / 哪一层 / 想改成什么」即可；**点击「提交需求」即进入代码加工链路**：本机**即时执行器**（`scripts/wait-request.js`，每 3 秒轮询待实现需求并上报心跳，页面显示「⚡ 即时执行器：在线 · 提交即处理」）发现需求立刻退出并唤醒本机 WorkBuddy 会话助手 → 改代码 → 测试 → 发布 → 先回填「待检验」，页面给出候选预览，**管理员确认采用后才标为已实现**，不满意可附意见退回修改；即时执行器离线时由每小时定时任务兜底，也可「复制待办指令」粘进对话窗口立即处理。当前案例：**双人贪吃蛇五行元素皮肤（金木水火土，蛇身为刃甲 / 藤叶 / 水带 / 焰带 / 磐岩元素造型，每次进入随机 + 拖尾流光）**。右侧（窄屏自动堆叠到下方）是「运行链路监控与调节」面板，同样仅管理员可见。
 - **权限边界**：访客只能看大厅、加入房间、对局；创作区写入接口与 `/api/ops`、`/api/admin/*` 在设置 `UPDATE_TOKEN` 后均要求 `x-update-token`，访客绕过页面直接请求也会被 `401` 拒绝。
 
 技术栈：Node.js 22 + Express 4 + Socket.IO 4（服务端权威）；原生 HTML5 Canvas + 响应式 CSS + WebAudio（无前端构建步骤、零外部素材与 API Key 依赖）。
@@ -57,6 +57,7 @@ scripts/start.sh       幂等启动脚本（clone 或 fetch+reset → npm instal
 scripts/github-setup.sh  GitHub API 建公开仓库 + 推送（凭据只走 GH_TOKEN 环境变量）
 scripts/publish.sh     一键发布：push → 触发线上更新 → 轮询 /api/version 校验
 scripts/requests.sh   助手对接线上需求：list / prompt / add / doing / review / confirm / reopen / reject / drop
+scripts/wait-request.js 即时执行器：每 3 秒轮询线上待实现需求，命中原样输出并退出以唤醒本机助手；同时向 /api/studio/runner 上报心跳
 sealos/app.yaml        Sealos 部署模板（Template + Deployment/Service/Ingress/App）与 App Launchpad 参数
 Dockerfile             容器镜像（node:22-bookworm-slim + git + curl，HEALTHCHECK /health）
 test/simulate.js       端到端自测（含真实 Socket.IO 双人联机流程）
@@ -105,14 +106,15 @@ CHANGELOG.md / WORKFLOW.md  迭代记录 / 可复用搭建与迭代工作流（�
 
 1. 选目标游戏（全站 / 5 种玩法）与改动层级（`any / logic / art / music / fx / gameplay / ui`），用自然语言写下想改什么 → `POST /api/studio/requests`，持久化到 `data/requests.json`（`data/` 已忽略，自动更新不会覆盖）。
 2. 需求以对话气泡展示；点「复制待办指令」可生成 `改进（来自游戏创作区 · 自由迭代需求）：① [双人贪吃蛇 · 玩法机制] …` 直接粘进对话窗口让助手立刻处理。
-3. 需求可被两种方式接走：**定时助手任务**（WorkBuddy 自动化，每小时整点运行，自动 `sh scripts/requests.sh list` 拉取 `pending` 需求 → 改代码 → 测试 → 提交 → `sh scripts/publish.sh` 上线 → 回填 `review`）；或点「复制待办指令」把 `改进（来自游戏创作区 · 自由迭代需求）：① [双人贪吃蛇 · 玩法机制] …` 粘进对话窗口立即触发。
+3. 需求可被三种方式接走：**即时执行器（默认，秒级）**——本机 `node scripts/wait-request.js` 每 3 秒轮询 `GET /api/studio/requests`，命中 `pending` 后立即退出唤醒挂着它的会话助手接单，页面通过 4 秒轮询 / Socket `runner-status` 显示「⚡ 即时执行器：在线 / 正在加工」；**定时助手任务**（WorkBuddy 自动化，每小时整点运行，自动 `sh scripts/requests.sh list` 拉取 `pending` → 改代码 → 测试 → 提交 → `sh scripts/publish.sh` 上线 → 回填 `review`）兜底；或点「复制待办指令」把待办指令粘进对话窗口立即触发。提交时执行器在线则提示「几秒内自动接单加工」，离线则提示已排入每小时队列。
 4. **先检验再确定更新**：助手发布后先用 `sh scripts/requests.sh review <id> "实现说明" <版本>` 标为「待检验」，管理端需求卡片会展示候选预览（贪吃蛇类需求直接渲染五行皮肤动画预览）与实现说明；你点「✓ 确认采用」→ `POST /api/studio/requests/confirm` 才变为「已实现」并记录确认时间；点「↺ 退回修改」可附意见 → `POST /api/studio/requests/reopen` 回到「待实现」，退回意见会显示在卡片上并写进下次的待办指令里。Socket 事件 `studio-requests` 让所有管理端实时同步。
 
 需求状态：`pending` 待实现 → `doing` 实现中 → `review` 待检验（候选已生成，等确认）→ `done` 已实现（可 `reopen` 重新打开，`reject` 搁置，`drop` 删除；待检验可退回）。仅管理员可读写，访客全部 `401`。
 
 自动处理路径（无需你手动转发）：
 
-- **提交端**：`POST /api/studio/requests` 落盘并即时广播；页面提示「已入队，助手定时任务每小时自动拉取」。
+- **提交端**：`POST /api/studio/requests` 落盘并即时广播；页面按即时执行器在线状态提示「几秒内自动接单加工」或「已排入每小时队列」。
+- **即时执行器**：`scripts/wait-request.js`（`node scripts/wait-request.js [--interval 3] [--max-seconds N] [--no-heartbeat]`，自动读取根目录 `.env`）每轮 `GET /api/studio/requests` 找最早的 `pending`；每 2 轮向 `POST /api/studio/runner` 发心跳（服务端 15 秒无心跳判离线，状态变化通过 Socket `runner-status` 广播）；命中后打印 `WB_WAIT_RESULT={"type":"request","request":{...}}` 并退出，由挂着它的会话助手立即 `requests.sh doing` → 实现 → 测试 → 发布 → `review`。
 - **接单端**：WorkBuddy 定时自动化（名称「网页联机游戏工作台 · 自由迭代需求自动处理」，`FREQ=HOURLY;INTERVAL=1`，工作目录为本项目）每次运行：`requests.sh list` → 无 `pending` 直接结束 → 有则逐条 `doing` → 按 `WORKFLOW.md` 阶段 4 实现、`npm test`（界面改动加 `node test/browser-e2e.js`）、升版本号、写 `CHANGELOG.md`、commit、`sh scripts/publish.sh` → `review` 回填待检验；无法完成则 `reopen` 写原因。
 - **确认端**：你在创作区「💬 自由迭代」看到待检验卡片与预览，点确认或退回即完成闭环；也可让助手立即处理（复制待办指令）。
 
@@ -131,6 +133,8 @@ CHANGELOG.md / WORKFLOW.md  迭代记录 / 可复用搭建与迭代工作流（�
 | POST | `/api/studio/apply` | 🔒 `{category, id}` 采用草稿池候选 |
 | POST | `/api/studio/reset` | 🔒 `{category?, game?}` 重置一层或全部 |
 | POST | `/api/studio/logic` | 🔒 `{game, ...patch}` 修改某游戏底层逻辑并热重开其等待中房间 |
+| GET | `/api/studio/runner` | 🔒 即时执行器在线状态 `{online, busy, note, host, startedAt}`（15 秒无心跳判离线） |
+| POST | `/api/studio/runner` | 🔒 即时执行器心跳 `{busy?, note?, host?, startedAt?}`，状态变化广播 Socket `runner-status` |
 | GET | `/api/studio/requests` | 🔒 自由迭代需求列表 + 统计 + 层级选项 |
 | GET | `/api/studio/requests/prompt` | 🔒 生成可直接粘进对话窗口的「改进：①…」待办指令 |
 | POST | `/api/studio/requests` | 🔒 `{game, layer, text}` 提交自然语言需求（≤1000 字） |
@@ -150,7 +154,7 @@ CHANGELOG.md / WORKFLOW.md  迭代记录 / 可复用搭建与迭代工作流（�
 
 Socket.IO 事件（客户端 → 服务端，均带 ack）：`create-room {game,name,token}`、`quick-match {game,name,token}`、`join-room {code,name,token}`、`resume {token,code}`、`ready {ready}`、`move {move}`、`rematch`、`leave`。
 
-Socket.IO 事件（服务端 → 客户端）：`room`、`room-closed`、`game-over`、`turn-timeout`、`lobby-stats`（各游戏在线人数 + 可加入房间，连接即发、房间变化即推）、`studio-update`、`studio-requests`（需求池变化实时广播，连接即发）、`announce`、`version-updated`、`server-restarting`、`force-reload`、`service-state`。
+Socket.IO 事件（服务端 → 客户端）：`room`、`room-closed`、`game-over`、`turn-timeout`、`lobby-stats`（各游戏在线人数 + 可加入房间，连接即发、房间变化即推）、`studio-update`、`studio-requests`（需求池变化实时广播，连接即发）、`runner-status`（即时执行器在线/接单状态变化广播）、`announce`、`version-updated`、`server-restarting`、`force-reload`、`service-state`。
 
 ## 环境变量
 
@@ -172,8 +176,8 @@ Socket.IO 事件（服务端 → 客户端）：`room`、`room-closed`、`game-o
 
 ## 测试与验收
 
-- `npm test`：1588 项断言，覆盖插件契约、5 种引擎规则（非法输入、胜负、平局、翻转、穿墙、撞身、迎头）、生成器确定性、自由迭代需求模块与 REST（越权 401 / 持久化 / 状态回填 / 待检验 / 退回修改 / 确认采用 / 待办指令）、五行皮肤字段与造型调色板（`epithet / core / shade / accent / bg`）、随机解析与旧 id 别名迁移、皮肤热更新、五行元素美术引擎路径几何与静态资源、服务端 REST + 真实 Socket.IO 双人联机全流程、管理员令牌（含创作区写入 / ops 越权 401 与门禁解锁）、大厅在线人数与可加入房间实时推送、超时自动落子、ops、公告/暂停/解散、重启持久化与旧版扁平逻辑配置迁移。
-- `npm run test:browser`：真实无头 Edge/Chrome 169 项断言，覆盖访客视角（创作区/链路监控隐藏、越权接口 401）、大厅实时在线人数与列表一键加入、`?admin=1` 令牌门禁（错令牌拒绝 / 正确令牌解锁 / 刷新记住 / 退出管理）、自由迭代对话框（提交 / 对话气泡 / 复制指令 / 助手回填状态广播 / 待检验卡片与五行预览画布实际绘制 / 退回修改附意见 / 确认采用 / 5 个快捷入口）、五行皮肤下拉（随机 + 5 套）、贪吃蛇房间真实对局与元素造型验收（`SnakeArt 2.0`、双人转向、画布像素指纹五套互不相同、木/火元素色像素、房间内逐套切换与本地覆盖清除）、桌面 1440 与移动端 390 布局无横向溢出、控制台零报错、切卡联动、改底层逻辑、创建房间、第二客户端加入、Canvas 点击落子四连判胜、结算特效、再来一局、离开、四类创作资源生成→试听/试放→采用、刷新持久化、逻辑重置、音乐开关。
+- `npm test`：1600 项断言，覆盖插件契约、5 种引擎规则（非法输入、胜负、平局、翻转、穿墙、撞身、迎头）、生成器确定性、自由迭代需求模块与 REST（越权 401 / 持久化 / 状态回填 / 待检验 / 退回修改 / 确认采用 / 待办指令 / 即时执行器心跳与越权 401）、五行皮肤字段与造型调色板（`epithet / core / shade / accent / bg`）、随机解析与旧 id 别名迁移、皮肤热更新、五行元素美术引擎路径几何与静态资源、服务端 REST + 真实 Socket.IO 双人联机全流程、管理员令牌（含创作区写入 / ops 越权 401 与门禁解锁）、大厅在线人数与可加入房间实时推送、超时自动落子、ops、公告/暂停/解散、重启持久化与旧版扁平逻辑配置迁移。
+- `npm run test:browser`：真实无头 Edge/Chrome 174 项断言，覆盖访客视角（创作区/链路监控隐藏、越权接口 401）、大厅实时在线人数与列表一键加入、`?admin=1` 令牌门禁（错令牌拒绝 / 正确令牌解锁 / 刷新记住 / 退出管理）、自由迭代对话框（提交 / 对话气泡 / 复制指令 / 助手回填状态广播 / 待检验卡片与五行预览画布实际绘制 / 退回修改附意见 / 确认采用 / 5 个快捷入口 / 即时执行器徽标离线→心跳在线→正在加工实时切换）、五行皮肤下拉（随机 + 5 套）、贪吃蛇房间真实对局与元素造型验收（`SnakeArt 2.0`、双人转向、画布像素指纹五套互不相同、木/火元素色像素、房间内逐套切换与本地覆盖清除）、桌面 1440 与移动端 390 布局无横向溢出、控制台零报错、切卡联动、改底层逻辑、创建房间、第二客户端加入、Canvas 点击落子四连判胜、结算特效、再来一局、离开、四类创作资源生成→试听/试放→采用、刷新持久化、逻辑重置、音乐开关。
 
 ## 部署与在线更新
 

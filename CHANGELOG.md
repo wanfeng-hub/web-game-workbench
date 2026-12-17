@@ -3,6 +3,28 @@
 本项目所有值得记录的改动都写在这里，每次线上发布对应一条版本记录（遵循 Keep a Changelog 风格，版本号 SemVer）。
 最新发布在最上方。
 
+## [1.8.0] - 2026-12-17
+
+### 阶段 4 · 改进对话闭环（用户原话）
+
+> 你在这个界面的提交需求要同时接到响应的程序呀，点击提交需求后就进行代码的加工啊
+
+### 新增：秒级「即时执行器」（提交需求 → 立刻接单改代码）
+
+- **根因**：此前「提交需求」只把需求写入 `data/requests.json`，处理器是每小时运行一次的 WorkBuddy 定时自动化；点击后要等最长近 1 小时才开始加工。
+- **新增 `scripts/wait-request.js`（即时执行器 / 需求监听）**：独立 Node 脚本，自动读取根目录 `.env`（`PUBLIC_BASE_URL` / `UPDATE_TOKEN`），每 3 秒轮询 `GET /api/studio/requests`：
+  - 发现最早的 `pending` 需求 → 打印 `WB_WAIT_RESULT={"type":"request","request":{...}}` 并立刻退出（退出码 0），从而唤醒挂着它的本机 WorkBuddy 会话助手立即接单：`requests.sh doing` → 改代码 → 测试 → 提交 → `sh scripts/publish.sh` → `requests.sh review` 回填「待检验」；
+  - 等待期间向 `POST /api/studio/runner` 上报心跳（`busy / note / host / startedAt`），并支持 `--interval`、`--max-seconds`、`--no-heartbeat`。
+- **服务端新增即时执行器状态**：`GET /api/studio/runner`（管理员）返回 `{online, busy, note, host, startedAt}`（15 秒无心跳判离线）；`POST /api/studio/runner` 记录心跳，`online / busy / note` 变化时通过 Socket 广播 `runner-status`。两个接口均受 `adminGuard` 保护（访客 401）。
+- **页面联动（`public/requests.js` + `index.html` + `style.css`）**：需求面板工具栏新增状态徽标 `#reqRunner`——离线时「⏱ 即时执行器离线 · 每小时定时任务兜底」，在线「⚡ 即时执行器：在线 · 提交即处理」，接单后「⚡ 即时执行器：正在加工（已接单 req-…）」；每 4 秒轮询 + 监听 Socket `runner-status` 实时切换；提交成功提示按在线状态说明「几秒内自动接单加工」或「已排入每小时定时任务队列」。
+- **兜底不变**：即时执行器离线（WorkBuddy / 会话未打开）时，WorkBuddy 定时自动化每小时自动拉取；也可点「复制待办指令」手动触发。自动化提示词同步更新：无 pending 时检查超过 15 分钟未更新的 `[doing]` 并 `reopen` 后续跑。
+
+### 测试与文档
+
+- `test/simulate.js`：新增即时执行器 REST 断言（访客 GET/POST 401；带令牌初始离线 → 心跳后在线 → busy 接单 → 状态接口反映）；共 **1600 项断言**。
+- `test/browser-e2e.js`：新增徽标断言（初始离线 → 模拟心跳后 Socket 实时在线 → busy 后「正在加工」→ 在线提交提示「自动接单」）；共 **174 项断言**、控制台零报错。
+- 版本号 1.8.0；`README.md` / `WORKFLOW.md` 同步即时执行器与兜底路径。
+
 ## [1.7.0] - 2026-12-17
 
 ### 阶段 4 · 改进对话闭环（用户原话）
