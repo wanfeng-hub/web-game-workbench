@@ -314,10 +314,73 @@ class CDP {
     ok((await evaluate(`window.location.search.indexOf('admin') < 0`)) === true, '解锁后地址栏去掉 ?admin=1');
     await waitFor(async () => (await evaluate(`document.querySelectorAll('#logicGameTabs .logic-game-tab').length`)) === 5, 5000, '创作区逻辑页签渲染 5 个游戏');
     await waitFor(async () => (await evaluate(`document.querySelectorAll('#opsStats .stat-box').length`)) === 6, 6000, '运行链路统计渲染');
+    await waitFor(async () => (await evaluate(`document.querySelectorAll('#reqGame option').length`)) === 6, 5000, '需求对话框目标游戏下拉已填充（全站 + 5 种玩法）');
+    await sleep(600);
+
+    /* ----------------------------- 创作区「自由迭代」对话框 ----------------------------- */
+    step('创作区自由迭代：自然语言提需求 → 列表 → 回填状态');
+    ok((await evaluate(`document.querySelectorAll('#studioTabs .studio-tab').length`)) === 5, '创作区新增「💬 自由迭代」分页');
+    await evaluate(`document.querySelector('#studioTabs .studio-tab[data-tab="requests"]').click()`);
+    ok((await evaluate(`document.getElementById('panel-requests').classList.contains('active')`)) === true, '切到自由迭代需求面板');
+    eqChecked(await evaluate(`document.querySelectorAll('#reqLayer option').length`), 7, '改动层级下拉含 7 个选项');
+    ok((await evaluate(`document.querySelectorAll('#reqThread .req-empty').length`)) === 1, '空状态提示：还没有提过需求');
+    inc(await evaluate(`document.getElementById('reqStats').textContent`), '待实现 0 条', '初始统计为待实现 0 条');
+    await evaluate(`(() => { const g = document.getElementById('reqGame'); g.value = 'snake'; const l = document.getElementById('reqLayer'); l.value = 'gameplay'; const t = document.getElementById('reqInput'); t.value = '增设不同皮肤，玩家进房后可自己选'; t.dispatchEvent(new Event('input', { bubbles: true })); })()`);
+    await evaluate(`document.getElementById('reqSendBtn').click()`);
+    await waitFor(async () => (await evaluate(`document.querySelectorAll('#reqThread .req-item').length`)) === 1, 6000, '提交需求后对话列表出现 1 条');
+    inc(await evaluate(`document.querySelector('#reqThread .req-target').textContent`), '[双人贪吃蛇 · 玩法机制]', '气泡显示目标游戏与层级');
+    inc(await evaluate(`document.querySelector('#reqThread .req-text').textContent`), '增设不同皮肤', '气泡显示需求原文');
+    inc(await evaluate(`document.querySelector('#reqThread .req-status').textContent`), '待实现', '气泡显示待实现状态');
+    inc(await evaluate(`document.getElementById('reqStats').textContent`), '待实现 1 条', '统计更新为待实现 1 条');
+    eqChecked(await evaluate(`document.getElementById('reqInput').value`), '', '提交后清空输入框');
+    const reqApi = await (await fetch(base + '/api/studio/requests', { headers: { 'x-update-token': 'e2e-admin-token' } })).json();
+    ok(reqApi.ok && reqApi.requests.length === 1 && reqApi.requests[0].game === 'snake', '服务端已持久化该需求且目标为双人贪吃蛇');
+    await evaluate(`document.getElementById('reqCopyBtn').click()`);
+    await waitFor(async () => (await evaluate(`document.getElementById('reqMsg').textContent`)).indexOf('复制') >= 0, 4000, '复制待办指令按钮给出反馈');
+    // 助手对接：通过受保护接口回填实现状态与说明
+    const doneRes = await fetch(base + '/api/studio/requests/update', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-update-token': 'e2e-admin-token' },
+      body: JSON.stringify({ id: reqApi.requests[0].id, status: 'done', note: '已新增 5 套皮肤并在房间内可自选', version: '1.5.0' }),
+    });
+    eqChecked(doneRes.status, 200, '回填需求状态接口可用');
+    await waitFor(async () => (await evaluate(`document.querySelector('#reqThread .req-status').textContent`)).indexOf('已实现') >= 0, 6000, 'Socket 广播后页面显示已实现状态');
+    inc(await evaluate(`document.querySelector('#reqThread .req-reply-text').textContent`), '5 套皮肤', '页面显示助手回填的实现说明');
+    inc(await evaluate(`document.querySelector('#reqThread .req-reply-head').textContent`), '1.5.0', '页面显示实现版本');
+    // 各创作层「就此提需求」快捷入口
+    await evaluate(`document.querySelector('#studioTabs .studio-tab[data-tab="logic"]').click()`);
+    inc(await evaluate(`document.getElementById('reqLogicGameName').textContent`), '五子棋', '底层逻辑页显示当前游戏名');
+    await evaluate(`document.querySelector('.req-launch[data-layer="logic"]').click()`);
+    ok((await evaluate(`document.getElementById('panel-requests').classList.contains('active')`)) === true, '快捷入口切到需求对话');
+    eqChecked(await evaluate(`document.getElementById('reqLayer').value`), 'logic', '快捷入口预填改动层级为底层规则');
+    eqChecked(await evaluate(`document.getElementById('reqGame').value`), 'gomoku', '快捷入口预填当前游戏为五子棋');
+    await evaluate(`document.querySelector('#studioTabs .studio-tab[data-tab="art"]').click()`);
+    await evaluate(`document.querySelector('#panel-art .req-launch[data-layer="art"]').click()`);
+    eqChecked(await evaluate(`document.getElementById('reqLayer').value`), 'art', '美术层快捷入口预填美术资源');
+    eqChecked(await evaluate(`document.querySelectorAll('.req-launch').length`), 5, '共 5 个「就此提需求」快捷入口');
+
+    /* ----------------------------- 贪吃蛇皮肤（自由度案例） ----------------------------- */
+    step('贪吃蛇皮肤：创作区默认皮肤字段 + 房间内自选');
+    const catSkins = (await (await fetch(base + '/api/catalog')).json()).games.find((g) => g.id === 'snake').skins;
+    eqChecked(catSkins.length, 5, '目录返回 5 套皮肤');
+    await evaluate(`document.querySelector('#studioTabs .studio-tab[data-tab="logic"]').click()`);
+    await evaluate(`document.querySelector('#logicGameTabs .logic-game-tab[data-game="snake"]').click()`);
+    await waitFor(async () => (await evaluate(`document.getElementById('logic_snake_skin') !== null`)) === true, 4000, '创作区自动生成皮肤下拉');
+    eqChecked(await evaluate(`document.querySelectorAll('#logic_snake_skin option').length`), 5, '皮肤下拉含 5 套皮肤');
+    await evaluate(`(() => { const s = document.getElementById('logic_snake_skin'); s.value = 'neon'; s.dispatchEvent(new Event('change', { bubbles: true })); })()`);
+    await waitFor(async () => (await evaluate(`document.getElementById('logicSummary').textContent`)).indexOf('霓虹紫绿') >= 0, 4000, '切换皮肤后规则摘要同步');
+    const stSkin = await (await fetch(base + '/api/studio')).json();
+    eqChecked(stSkin.state.logic.snake.skin, 'neon', '默认皮肤已写入正式配置');
+    await evaluate(`(() => { const s = document.getElementById('logic_snake_skin'); s.value = 'classic'; s.dispatchEvent(new Event('change', { bubbles: true })); })()`);
+    ok((await evaluate(`document.getElementById('snakeSkinRow').classList.contains('hidden')`)) === true, '未进入蛇房时房间内皮肤选择器隐藏');
+    await evaluate(`document.querySelector('#studioTabs .studio-tab[data-tab="logic"]').click()`);
+    await cdp.send('Page.navigate', { url: base + '/' });
+    await waitFor(async () => (await evaluate(`document.querySelectorAll('#gameCards .game-card').length`)) === 5, 8000, '需求/皮肤验收后重新加载页面');
+    await waitFor(async () => (await evaluate(`document.body.classList.contains('admin-mode')`)) === true, 5000, '重新加载后仍为管理模式');
     await sleep(600);
 
     step('桌面 1440 初始页面检查（管理模式）');
-    ok((await evaluate(`document.getElementById('versionBadge').textContent`)).indexOf('v1.4.0') === 0, '顶栏显示版本 v1.4.0');
+    ok((await evaluate(`document.getElementById('versionBadge').textContent`)).indexOf('v1.5.0') === 0, '顶栏显示版本 v1.5.0');
     inc(await evaluate(`document.getElementById('connText').textContent`), '已连接', 'Socket 连接状态显示已连接');
     ok((await evaluate(`document.getElementById('lobbyHome').classList.contains('hidden')`)) === false, '默认展示大厅');
     ok((await evaluate(`document.getElementById('roomView').classList.contains('hidden')`)) === true, '默认隐藏房间视图');

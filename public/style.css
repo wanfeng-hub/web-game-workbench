@@ -1888,3 +1888,273 @@ body:not(.admin-mode) .lobby-main {
     padding: 16px 15px 14px;
   }
 }
+
+/* ------------------------------- 自由迭代 · 需求对话 ------------------------------- */
+
+.req-layer-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.req-head-text {
+  flex: 1;
+  min-width: 0;
+}
+
+.req-launch {
+  flex-shrink: 0;
+  white-space: nowrap;
+  margin-top: 2px;
+  font-size: 12px;
+}
+
+.req-logic-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin: -4px 0 12px;
+}
+
+.req-logic-bar .hint b {
+  color: var(--ink);
+}
+
+.req-toolbar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 11px 12px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: #f8fafd;
+  margin: 12px 0;
+}
+
+.req-toolbar label {
+  font-size: 12px;
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.req-toolbar select,
+.snake-skin-row select {
+  border: 1px solid var(--line);
+  background: #fff;
+  color: var(--ink);
+  border-radius: 8px;
+  padding: 6px 9px;
+  font-size: 12.5px;
+  max-width: 190px;
+}
+
+.req-toolbar .spacer,
+.req-compose-row .spacer {
+  flex: 1;
+}
+
+.req-thread {
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: #fff;
+  padding: 14px;
+  min-height: 180px;
+  max-height: 420px;
+  overflow-y: auto;
+}
+
+.req-empty {
+  text-align: center;
+  color: var(--muted);
+  padding: 26px 16px;
+}
+
+.req-empty-icon {
+  font-size: 26px;
+  margin-bottom: 6px;
+}
+
+.req-empty-title {
+  font-weight: 600;
+  color: var(--ink);
+  margin-bottom: 4px;
+}
+
+.req-empty p {
+  margin: 0 auto;
+  max-width: 460px;
+  font-size: 12.5px;
+  line-height: 1.7;
+}
+
+.req-item {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  margin-bottom: 15px;
+}
+
+.req-item:last-child {
+  margin-bottom: 0;
+}
+
+.req-bubble {
+  max-width: min(640px, 92%);
+  background: var(--accent);
+  color: var(--accent-ink);
+  border-radius: 12px 12px 3px 12px;
+  padding: 9px 12px;
+  box-shadow: 0 4px 12px rgba(47, 111, 237, 0.16);
+}
+
+.req-meta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  font-size: 11px;
+  opacity: 0.92;
+  margin-bottom: 4px;
+}
+
+.req-target {
+  font-weight: 600;
+}
+
+.req-status {
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.22);
+  font-size: 10.5px;
+}
+
+.req-status.done {
+  background: rgba(255, 255, 255, 0.32);
+  font-weight: 700;
+}
+
+.req-status.doing {
+  background: rgba(255, 209, 102, 0.42);
+}
+
+.req-time {
+  opacity: 0.8;
+}
+
+.req-text {
+  font-size: 13px;
+  line-height: 1.7;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.req-reply {
+  align-self: flex-start;
+  max-width: min(640px, 92%);
+  margin-top: 7px;
+  border: 1px solid var(--line);
+  background: #f6f9fe;
+  border-radius: 12px 12px 12px 3px;
+  padding: 8px 12px;
+  font-size: 12.5px;
+  line-height: 1.65;
+}
+
+.req-reply-head {
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--accent);
+  margin-bottom: 3px;
+}
+
+.req-reply-text {
+  color: #3c4a63;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.req-item.is-done .req-bubble {
+  background: #4b5c78;
+  box-shadow: none;
+}
+
+.req-item.is-rejected .req-bubble {
+  background: #8a93a5;
+  box-shadow: none;
+  opacity: 0.85;
+}
+
+.req-compose {
+  margin-top: 12px;
+}
+
+.req-compose textarea {
+  width: 100%;
+  resize: vertical;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 10px 12px;
+  font: inherit;
+  font-size: 13px;
+  line-height: 1.65;
+  color: var(--ink);
+  background: #fff;
+  min-height: 76px;
+}
+
+.req-compose textarea:focus {
+  outline: 2px solid rgba(47, 111, 237, 0.28);
+  border-color: var(--accent);
+}
+
+.req-compose-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+/* 房间内贪吃蛇皮肤选择 */
+
+.snake-skin-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 2px 0 10px;
+  padding: 8px 10px;
+  border: 1px dashed var(--line);
+  border-radius: 10px;
+  background: #f8fafd;
+}
+
+.snake-skin-row label {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--ink);
+}
+
+@media (max-width: 760px) {
+  .req-layer-head {
+    flex-wrap: wrap;
+  }
+
+  .req-toolbar .spacer {
+    display: none;
+  }
+
+  .req-thread {
+    max-height: 320px;
+    padding: 11px;
+  }
+
+  .req-bubble,
+  .req-reply {
+    max-width: 96%;
+  }
+}

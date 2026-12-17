@@ -296,6 +296,7 @@ function catalog() {
     seatNames: d.seatNames.slice(),
     fields: JSON.parse(JSON.stringify(d.fields)),
     presets: JSON.parse(JSON.stringify(d.presets)),
+    skins: d.skins ? JSON.parse(JSON.stringify(d.skins)) : [],
     defaults: { ...d.defaults },
     summary: d.describe(d.defaults),
   }));

@@ -223,6 +223,9 @@
 
     var def = findDef(logicGame);
     var cfg = getLogicCfg(logicGame);
+    if (window.RequestDesk && window.RequestDesk.onLogicGame) {
+      try { window.RequestDesk.onLogicGame(def.id, def.name); } catch (e) { /* ignore */ }
+    }
     var fields = $('logicFields');
     fields.textContent = '';
     (def.fields || []).forEach(function (f) {
@@ -929,7 +932,7 @@
   /* ================================ 标签页与事件绑定 ================================ */
 
   function switchTab(tab) {
-    var map = { logic: 'logic', art: 'art', music: 'music', musicfx: 'music', sfx: 'music', fx: 'fx' };
+    var map = { logic: 'logic', art: 'art', music: 'music', musicfx: 'music', sfx: 'music', fx: 'fx', requests: 'requests', req: 'requests', desks: 'requests' };
     var t = map[String(tab || '').toLowerCase()] || 'logic';
     activeTab = t;
     var tabs = document.querySelectorAll('#studioTabs .studio-tab');
@@ -1062,6 +1065,7 @@
     },
     getAccent: function () { return currentAccent; },
     getState: function () { return state; },
+    currentLogicGame: function () { return logicGame; },
     isMusicOn: function () { return bgmOn; },
   };
 })();

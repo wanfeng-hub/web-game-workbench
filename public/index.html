@@ -117,6 +117,11 @@
 
             <div class="card room-body">
               <div id="playersList" class="players-list"></div>
+              <div id="snakeSkinRow" class="snake-skin-row hidden">
+                <label for="snakeSkinSelect">蛇皮肤</label>
+                <select id="snakeSkinSelect"></select>
+                <span class="hint">只影响你本机显示，随时可换</span>
+              </div>
               <div id="roomRule" class="room-rule">—</div>
               <div id="turnHint" class="turn-hint">—</div>
 
@@ -223,6 +228,7 @@
           <button class="studio-tab" data-tab="art" type="button" role="tab">美术资源</button>
           <button class="studio-tab" data-tab="music" type="button" role="tab">音乐音效</button>
           <button class="studio-tab" data-tab="fx" type="button" role="tab">特效氛围</button>
+          <button class="studio-tab" data-tab="requests" type="button" role="tab">💬 自由迭代</button>
           <span class="spacer"></span>
           <span class="studio-rev hint" id="studioRev">rev —</span>
         </div>
@@ -230,6 +236,10 @@
         <!-- 底层逻辑 -->
         <div class="studio-panel active" id="panel-logic">
           <div class="logic-tabs" id="logicGameTabs"></div>
+          <div class="req-logic-bar">
+            <span class="hint">当前游戏参数：<b id="reqLogicGameName">—</b> · 想加预设里没有的可调项？直接提需求</span>
+            <button class="btn btn-small req-launch" data-layer="logic" type="button">💬 就此提需求</button>
+          </div>
           <div id="logicFields" class="logic-fields"></div>
           <div class="logic-presets-wrap">
             <span class="label">预设</span>
@@ -244,9 +254,12 @@
 
         <!-- 美术资源 -->
         <div class="studio-panel" id="panel-art">
-          <div class="layer-head">
-            <h3>美术资源 · 背景壁纸</h3>
-            <p>程序化 SVG 壁纸，应用到全站页面背景（回合制棋盘与贪吃蛇场景共用），并驱动界面强调色。</p>
+          <div class="layer-head req-layer-head">
+            <div class="req-head-text">
+              <h3>美术资源 · 背景壁纸</h3>
+              <p>程序化 SVG 壁纸，应用到全站页面背景（回合制棋盘与贪吃蛇场景共用），并驱动界面强调色。</p>
+            </div>
+            <button class="btn btn-small req-launch" data-layer="art" type="button">💬 就此提需求</button>
           </div>
           <div class="current-box" id="artCurrent">当前：—</div>
           <div class="btn-row">
@@ -260,9 +273,12 @@
         <!-- 音乐音效 -->
         <div class="studio-panel" id="panel-music">
           <div class="layer-block">
-            <div class="layer-head">
-              <h3>背景音乐（BGM）</h3>
-              <p>生成式编曲（WebAudio 合成，循环播放），采用后全站所有在线页面立即切换配乐。</p>
+            <div class="layer-head req-layer-head">
+              <div class="req-head-text">
+                <h3>背景音乐（BGM）</h3>
+                <p>生成式编曲（WebAudio 合成，循环播放），采用后全站所有在线页面立即切换配乐。</p>
+              </div>
+              <button class="btn btn-small req-launch" data-layer="music" type="button">💬 就此提需求</button>
             </div>
             <div class="current-box" id="bgmCurrent">当前：—</div>
             <div class="btn-row">
@@ -274,9 +290,12 @@
             <div id="bgmCandidates" class="cand-grid"></div>
           </div>
           <div class="layer-block">
-            <div class="layer-head">
-              <h3>音效</h3>
-              <p>落子 / 吃果实 / 获胜都会触发音效；生成候选后可逐个试听再采用。</p>
+            <div class="layer-head req-layer-head">
+              <div class="req-head-text">
+                <h3>音效</h3>
+                <p>落子 / 吃果实 / 获胜都会触发音效；生成候选后可逐个试听再采用。</p>
+              </div>
+              <button class="btn btn-small req-launch" data-layer="music" type="button">💬 就此提需求</button>
             </div>
             <div class="current-box" id="sfxCurrent">当前：—</div>
             <div class="btn-row">
@@ -290,9 +309,12 @@
 
         <!-- 特效氛围 -->
         <div class="studio-panel" id="panel-fx">
-          <div class="layer-head">
-            <h3>特效氛围</h3>
-            <p>落子 / 吃果实粒子、取胜庆典与光效、震动与闪光参数，整套方案一键切换。</p>
+          <div class="layer-head req-layer-head">
+            <div class="req-head-text">
+              <h3>特效氛围</h3>
+              <p>落子 / 吃果实粒子、取胜庆典与光效、震动与闪光参数，整套方案一键切换。</p>
+            </div>
+            <button class="btn btn-small req-launch" data-layer="fx" type="button">💬 就此提需求</button>
           </div>
           <div class="current-box" id="fxCurrent">当前：—</div>
           <div class="btn-row">
@@ -303,8 +325,39 @@
           <div id="fxCandidates" class="cand-grid"></div>
         </div>
 
+        <!-- 自由迭代 · 需求对话（预设列不全的想法都在这里说） -->
+        <div class="studio-panel" id="panel-requests">
+          <div class="layer-head">
+            <h3>自由迭代 · 需求对话</h3>
+            <p>预设永远列不全你的想法。选好目标游戏与改动层级，用自然语言写下想怎么改；提交后需求保存在服务端 <code>data/requests.json</code>（不入库，自动更新不会覆盖）。助手会拉取这些需求、改代码并发布上线，然后在这里回填「已实现 · vX.X.X」说明；也可以点「复制待办指令」把需求粘进对话窗口让助手立即处理。</p>
+          </div>
+
+          <div class="req-toolbar">
+            <label for="reqGame">目标游戏</label>
+            <select id="reqGame"></select>
+            <label for="reqLayer">改动层级</label>
+            <select id="reqLayer"></select>
+            <span class="spacer"></span>
+            <span id="reqStats" class="hint">待实现 0 条</span>
+            <button id="reqRefreshBtn" class="btn btn-small" type="button">⟳ 刷新</button>
+            <button id="reqCopyBtn" class="btn btn-small btn-primary" type="button">复制待办指令</button>
+          </div>
+
+          <div id="reqThread" class="req-thread" aria-live="polite"></div>
+
+          <div class="req-compose">
+            <textarea id="reqInput" rows="3" maxlength="1000" placeholder="例如：给双人贪吃蛇增设不同皮肤，玩家进房后可以自己选；再加一套熔岩风配色……"></textarea>
+            <div class="req-compose-row">
+              <span class="hint">Ctrl / ⌘ + Enter 发送 · 想提几条提几条，不需要预设选项</span>
+              <span class="spacer"></span>
+              <button id="reqSendBtn" class="btn btn-primary" type="button">提交需求</button>
+            </div>
+            <p id="reqMsg" class="hint"></p>
+          </div>
+        </div>
+
         <div class="studio-footer">
-          <span class="hint">正式配置持久化在服务端 data/studio.json（不入库），自动更新不会覆盖；草稿池在服务重启后失效，已采用配置不受影响。</span>
+          <span class="hint">正式配置持久化在服务端 data/studio.json（不入库），自动更新不会覆盖；自由迭代需求保存在 data/requests.json；草稿池在服务重启后失效，已采用配置不受影响。</span>
           <button id="resetAllStudio" class="btn btn-small btn-danger" type="button">重置全部创作配置</button>
         </div>
       </div>
@@ -332,6 +385,7 @@
 
   <script src="/socket.io/socket.io.js"></script>
   <script src="/studio.js"></script>
+  <script src="/requests.js"></script>
   <script src="/client.js"></script>
 </body>
 </html>

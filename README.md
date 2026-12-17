@@ -6,7 +6,7 @@
 **管理入口**：<https://qfrjpuzmewyx.sealoshzh.site/?admin=1>（令牌为部署时设置的 `UPDATE_TOKEN`）
 
 - **01 联机大厅 · 匹配链接区**：游戏类型卡片（5 种玩法，每张卡实时显示该游戏在线人数与可加入房间数）→ 创建房间 / 快速匹配 / 6 位房号加入 / 「在线房间」列表一键加入 → 复制 `?room=CODE` 分享链接 → 双方准备 → 对局 → 结算 → 再来一局。
-- **02 游戏创作区（仅管理员）**：底层逻辑（按游戏分页签的动态表单）、美术资源、音乐音效、特效氛围四层，全部支持 **生成候选 → 预览/试听 → 采用替换**，采用后实时广播到所有在线页面并持久化；右侧（窄屏自动堆叠到下方）是「运行链路监控与调节」面板，同样仅管理员可见。
+- **02 游戏创作区（仅管理员）**：底层逻辑（按游戏分页签的动态表单）、美术资源、音乐音效、特效氛围四层，全部支持 **生成候选 → 预览/试听 → 采用替换**，采用后实时广播到所有在线页面并持久化；新增 **💬 自由迭代** 需求对话框——预设列不全的想法，用自然语言写下「针对哪个游戏 / 哪一层 / 想改成什么」即可，助手拉取需求改代码上线后会自动回填「已实现 · vX.X.X」。首个该流程落地的自由度案例是**双人贪吃蛇 5 套皮肤**（工作台设默认、玩家进房后可自行覆盖）。右侧（窄屏自动堆叠到下方）是「运行链路监控与调节」面板，同样仅管理员可见。
 - **权限边界**：访客只能看大厅、加入房间、对局；创作区写入接口与 `/api/ops`、`/api/admin/*` 在设置 `UPDATE_TOKEN` 后均要求 `x-update-token`，访客绕过页面直接请求也会被 `401` 拒绝。
 
 技术栈：Node.js 22 + Express 4 + Socket.IO 4（服务端权威）；原生 HTML5 Canvas + 响应式 CSS + WebAudio（无前端构建步骤、零外部素材与 API Key 依赖）。
@@ -30,7 +30,7 @@ npm run test:browser      # 真无头浏览器（Edge/Chrome CDP）端到端验�
 | 四子棋 `connect4` | 回合制 · 网格（重力投放） | 7×6 · 4 连 · 红先 | 红方 / 黄方 | 6–8 列、6–7 行、4/5 连、先手、每手限时 |
 | 井字棋 `tictactoe` | 回合制 · 网格 | 3×3 · 3 连 · 叉先 | 叉方 / 圈方 | 3/4 边长、3/4 连、先手、每手限时 |
 | 黑白棋 `reversi` | 回合制 · 网格（翻转） | 8×8 · 黑先 · 终局数子 | 黑棋 / 白棋 | 6/8 边长、先手、每手限时 |
-| 双人贪吃蛇 `snake` | 实时对战 | 19×19 · 150ms/步 · 撞墙出局 | 青蛇 / 橙蛇 | 13–21 边长、推进节奏、撞墙/穿墙 |
+| 双人贪吃蛇 `snake` | 实时对战 | 19×19 · 150ms/步 · 撞墙出局 · 经典青橙皮肤 | 青蛇 / 橙蛇 | 13–21 边长、推进节奏、撞墙/穿墙、默认皮肤（5 套） |
 
 通用能力：服务端权威校验（客户端只发意图、只收快照）；6 位房号（字符集 `ABCDEFGHJKLMNPQRSTUVWXYZ23456789`）；`quickMatch` 只匹配同类型等待中房间；断线重连（`localStorage` 中的 token，默认 60 秒宽限期）；回合制限时到点由服务端自动落子（`turn-timeout`），实时制由服务端定时 tick 广播；等待中的房间会随规则热更新自动重开，对局中的房间不被打断。
 
@@ -45,14 +45,17 @@ server/games/reversi.js  黑白棋插件（夹击翻转、无子可下自动跳�
 server/games/snake.js  实时对战插件（双蛇 tick、食物生长、撞墙/撞身/迎头判定、穿墙）
 server/generator.js    创作区本地确定性生成器（程序化 SVG 壁纸 / 生成式编曲 / 音效参数 / 特效方案）
 server/studio.js       创作区状态：候选草稿池（160 条 FIFO）、采用/重置、持久化 data/studio.json
+server/requests.js     自由迭代需求池：自然语言需求 CRUD、状态回填、待办指令生成、持久化 data/requests.json
 server/updater.js      在线自更新：git ls-remote 轮询 → fetch/reset → 自动 npm install / 优雅重启
 public/index.html      一体化集成页面（访客仅见 01 联机大厅；?admin=1 令牌解锁后显示 02 游戏创作区与运行链路监控）
-public/client.js       大厅/房间/棋盘/输入/动效/大厅在线人数与可加入房间/管理模式门禁/版本检查
+public/client.js       大厅/房间/棋盘/输入/动效/大厅在线人数与可加入房间/贪吃蛇皮肤/管理模式门禁/版本检查
 public/studio.js       创作区面板、WebAudio 合成器、粒子特效覆盖层、背景应用
+public/requests.js      「💬 自由迭代」需求对话框前端（对话气泡、状态回填、复制待办指令、快捷提需求入口）
 public/style.css       响应式样式（桌面 1440 / 移动 390 无横向溢出）
 scripts/start.sh       幂等启动脚本（clone 或 fetch+reset → npm install → exec node）
 scripts/github-setup.sh  GitHub API 建公开仓库 + 推送（凭据只走 GH_TOKEN 环境变量）
 scripts/publish.sh     一键发布：push → 触发线上更新 → 轮询 /api/version 校验
+scripts/requests.sh   助手对接线上需求：list / prompt / add / doing / done / reopen / reject / drop
 sealos/app.yaml        Sealos 部署模板（Template + Deployment/Service/Ingress/App）与 App Launchpad 参数
 Dockerfile             容器镜像（node:22-bookworm-slim + git + curl，HEALTHCHECK /health）
 test/simulate.js       端到端自测（含真实 Socket.IO 双人联机流程）
@@ -78,9 +81,9 @@ CHANGELOG.md / WORKFLOW.md  迭代记录 / 可复用搭建与迭代工作流（�
 }
 ```
 
-引擎快照公共字段：`kind / cols / rows / size / current / winner / moveCount / lastMove / winLine / firstPlayer`；`grid` 另含 `winLength / gravity / board / variant / counts / legal / passed`；`snake` 另含 `snakes / food / wrap / speedMs / tickMs / eatSeq / lastEat / winnerReason / winType`。完整契约、两族调度细节与新增玩法清单见 [WORKFLOW.md](./WORKFLOW.md#插件契约阶段-1a)。
+引擎快照公共字段：`kind / cols / rows / size / current / winner / moveCount / lastMove / winLine / firstPlayer`；`grid` 另含 `winLength / gravity / board / variant / counts / legal / passed`；`snake` 另含 `snakes / food / skin / wrap / speedMs / tickMs / eatSeq / lastEat / winnerReason / winType`。完整契约、两族调度细节与新增玩法清单见 [WORKFLOW.md](./WORKFLOW.md#插件契约阶段-1a)。
 
-## 创作区（四层，缺一不可）
+## 创作区（四层可调 + 自由迭代）
 
 | 层 | 页签 | 生成 kind | 候选数 | 说明 |
 | --- | --- | --- | --- | --- |
@@ -95,6 +98,19 @@ CHANGELOG.md / WORKFLOW.md  迭代记录 / 可复用搭建与迭代工作流（�
 - 持久化：正式配置写入 `data/studio.json`（已被 `.gitignore` 忽略，自动更新 `git reset --hard` 不会清除）；`STUDIO_FILE` 可改路径，`STUDIO_PERSIST=0` 关闭。草稿池只在内存，服务重启后未采用候选失效，已采用配置不受影响。
 - 浏览器自动播放策略：`AudioContext` 在首次 `pointerdown` 时 `resume()`；配乐默认开启，静音偏好保存在 `localStorage.wb_music`。
 
+### 第五层：💬 自由迭代（需求对话闭环）
+
+预设永远列不全想法。创作区新增「💬 自由迭代」页签（四层创作面板各有一个「就此提需求」快捷入口，会自动带上该层、底层逻辑层还会带上当前游戏）：
+
+1. 选目标游戏（全站 / 5 种玩法）与改动层级（`any / logic / art / music / fx / gameplay / ui`），用自然语言写下想改什么 → `POST /api/studio/requests`，持久化到 `data/requests.json`（`data/` 已忽略，自动更新不会覆盖）。
+2. 需求以对话气泡展示；点「复制待办指令」可生成 `改进（来自游戏创作区 · 自由迭代需求）：① [双人贪吃蛇 · 玩法机制] …` 直接粘进对话窗口让助手立刻处理。
+3. 助手也可主动拉取：`sh scripts/requests.sh list` / `sh scripts/requests.sh prompt`，改代码 → `npm test` → `CHANGELOG` → commit → `sh scripts/publish.sh` 上线。
+4. 上线后 `sh scripts/requests.sh done <id> "实现说明" 1.5.0` 回填状态与版本；Socket 事件 `studio-requests` 会让所有管理端实时看到「已实现 · v1.5.0」与说明，形成完整闭环。
+
+需求状态：`pending` 待实现 → `doing` 实现中 → `done` 已实现（可 `reopen` 重新打开，`reject` 搁置，`drop` 删除）。仅管理员可读写，访客全部 `401`。
+
+首个走完这条闭环的需求是**双人贪吃蛇多皮肤**：`server/games/snake.js` 的 `SKINS` 表新增一套即自动出现在 `/api/catalog`、创作区底层逻辑表单与预设中；服务端快照下发 `skin` id，前端按皮肤绘制双蛇/食物/棋盘格纹，玩家还能在房间内通过「蛇皮肤」下拉本地覆盖（存 `localStorage.wb_snake_skin`），不影响判定与其他玩家。
+
 ## HTTP / Socket 接口
 
 | 方法 | 路径 | 说明 |
@@ -108,6 +124,11 @@ CHANGELOG.md / WORKFLOW.md  迭代记录 / 可复用搭建与迭代工作流（�
 | POST | `/api/studio/apply` | 🔒 `{category, id}` 采用草稿池候选 |
 | POST | `/api/studio/reset` | 🔒 `{category?, game?}` 重置一层或全部 |
 | POST | `/api/studio/logic` | 🔒 `{game, ...patch}` 修改某游戏底层逻辑并热重开其等待中房间 |
+| GET | `/api/studio/requests` | 🔒 自由迭代需求列表 + 统计 + 层级选项 |
+| GET | `/api/studio/requests/prompt` | 🔒 生成可直接粘进对话窗口的「改进：①…」待办指令 |
+| POST | `/api/studio/requests` | 🔒 `{game, layer, text}` 提交自然语言需求（≤1000 字） |
+| POST | `/api/studio/requests/update` | 🔒 `{id, status?, note?, version?}` 回填实现状态 / 说明 / 版本 |
+| POST | `/api/studio/requests/remove` | 🔒 `{id}` 删除需求 |
 | GET | `/api/ops` | 🔒 链路监控：在线数、房间分布、活跃房间、游戏分布、版本、自更新状态、`lastTimeout` 等 |
 | POST | `/api/admin/login` | `x-update-token` 校验管理员令牌解锁工作台（失败返回 `200 + ok:false`） |
 | POST | `/api/admin/update` | 🔒 立即检查更新（可能触发服务重启） |
@@ -120,7 +141,7 @@ CHANGELOG.md / WORKFLOW.md  迭代记录 / 可复用搭建与迭代工作流（�
 
 Socket.IO 事件（客户端 → 服务端，均带 ack）：`create-room {game,name,token}`、`quick-match {game,name,token}`、`join-room {code,name,token}`、`resume {token,code}`、`ready {ready}`、`move {move}`、`rematch`、`leave`。
 
-Socket.IO 事件（服务端 → 客户端）：`room`、`room-closed`、`game-over`、`turn-timeout`、`lobby-stats`（各游戏在线人数 + 可加入房间，连接即发、房间变化即推）、`studio-update`、`announce`、`version-updated`、`server-restarting`、`force-reload`、`service-state`。
+Socket.IO 事件（服务端 → 客户端）：`room`、`room-closed`、`game-over`、`turn-timeout`、`lobby-stats`（各游戏在线人数 + 可加入房间，连接即发、房间变化即推）、`studio-update`、`studio-requests`（需求池变化实时广播，连接即发）、`announce`、`version-updated`、`server-restarting`、`force-reload`、`service-state`。
 
 ## 环境变量
 
@@ -134,6 +155,7 @@ Socket.IO 事件（服务端 → 客户端）：`room`、`room-closed`、`game-o
 | `UPDATE_POLL_MS` | `15000` | 自更新轮询间隔 |
 | `UPDATE_TOKEN` | 空 | 管理员令牌：设置后 `/api/admin/*`、`/api/ops` 与创作区写入接口（`POST /api/studio/*`）需要 `x-update-token`；也是 `/?admin=1` 解锁工作台的口令 |
 | `STUDIO_FILE` | `data/studio.json` | 创作区正式配置持久化路径 |
+| `REQUESTS_FILE` | `data/requests.json` | 自由迭代需求持久化路径（测试可随 `STUDIO_FILE` 同目录隔离） |
 | `STUDIO_PERSIST` | 开启 | `0` 关闭持久化（测试用） |
 | `APP_DIR` | `/app`（容器） | `scripts/start.sh` 的代码目录 |
 
@@ -141,8 +163,8 @@ Socket.IO 事件（服务端 → 客户端）：`room`、`room-closed`、`game-o
 
 ## 测试与验收
 
-- `npm test`：1439 项断言，覆盖插件契约、5 种引擎规则（非法输入、胜负、平局、翻转、穿墙、撞身、迎头）、生成器确定性、服务端 REST + 真实 Socket.IO 双人联机全流程、管理员令牌（含创作区写入 / ops 越权 401 与门禁解锁）、大厅在线人数与可加入房间实时推送、超时自动落子、ops、公告/暂停/解散、重启持久化与旧版扁平逻辑配置迁移。
-- `npm run test:browser`：真实无头 Edge/Chrome 114 项断言，覆盖访客视角（创作区/链路监控隐藏、越权接口 401）、大厅实时在线人数与列表一键加入、`?admin=1` 令牌门禁（错令牌拒绝 / 正确令牌解锁 / 刷新记住 / 退出管理）、桌面 1440 与移动端 390 布局无横向溢出、控制台零报错、切卡联动、改底层逻辑、创建房间、第二客户端加入、Canvas 点击落子四连判胜、结算特效、再来一局、离开、四类创作资源生成→试听/试放→采用、刷新持久化、逻辑重置、音乐开关。
+- `npm test`：1532 项断言，覆盖插件契约、5 种引擎规则（非法输入、胜负、平局、翻转、穿墙、撞身、迎头）、生成器确定性、自由迭代需求模块与 REST（越权 401 / 持久化 / 状态回填 / 待办指令）、贪吃蛇皮肤字段与热更新、服务端 REST + 真实 Socket.IO 双人联机全流程、管理员令牌（含创作区写入 / ops 越权 401 与门禁解锁）、大厅在线人数与可加入房间实时推送、超时自动落子、ops、公告/暂停/解散、重启持久化与旧版扁平逻辑配置迁移。
+- `npm run test:browser`：真实无头 Edge/Chrome 138 项断言，覆盖访客视角（创作区/链路监控隐藏、越权接口 401）、大厅实时在线人数与列表一键加入、`?admin=1` 令牌门禁（错令牌拒绝 / 正确令牌解锁 / 刷新记住 / 退出管理）、自由迭代对话框（提交 / 对话气泡 / 复制指令 / 助手回填状态广播 / 5 个快捷入口）、贪吃蛇皮肤下拉、桌面 1440 与移动端 390 布局无横向溢出、控制台零报错、切卡联动、改底层逻辑、创建房间、第二客户端加入、Canvas 点击落子四连判胜、结算特效、再来一局、离开、四类创作资源生成→试听/试放→采用、刷新持久化、逻辑重置、音乐开关。
 
 ## 部署与在线更新
 

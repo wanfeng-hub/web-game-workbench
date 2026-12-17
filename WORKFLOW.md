@@ -182,13 +182,15 @@ GH_TOKEN=<PAT> sh scripts/github-setup.sh [owner/repo]
 改进：① 悔棋功能，需对手同意 ② 增加聊天框 ③ 背景换成水墨风，连珠改成 4 连
 ```
 
-助手步骤：
-1. 拆需求 → 改本地代码（调参型需求可引导用户直接在创作区完成；新增可调项则扩展 `server/generator.js`、`server/studio.js`、`public/studio.js`；新增玩法按阶段 1A 加插件）。
+助手步骤（1.5.0 起需求也可以直接来自创作区「💬 自由迭代」对话框，不一定要粘贴到聊天窗口）：
+0. 可选：`sh scripts/requests.sh list` / `sh scripts/requests.sh prompt` 拉取线上创作区里的自然语言需求（自动加载根目录 `.env` 的 `PUBLIC_BASE_URL` / `UPDATE_TOKEN`）；没有新需求就按用户在聊天窗口给的「改进：①…②…」执行。
+1. 拆需求 → 改本地代码（调参型需求可引导用户直接在创作区完成；新增可调项则扩展 `server/generator.js`、`server/studio.js`、`public/studio.js`；新增玩法按阶段 1A 加插件；新增外观类可调项优先用插件 `fields` + `catalog` 下发，前端按需渲染）。
 2. `npm test` 回归；涉及前端/布局时再跑 `node test/browser-e2e.js`；同步更新 `README.md` / `WORKFLOW.md` / 插件清单。
 3. 更新版本号与 `CHANGELOG.md`，`git add -A && git commit`。
 4. `sh scripts/publish.sh`（根目录 `.env` 已含 `PUBLIC_BASE_URL` / `UPDATE_TOKEN` 时直接执行；否则 `GH_TOKEN=… PUBLIC_BASE_URL=https://<域名> UPDATE_TOKEN=<令牌> sh scripts/publish.sh`）。
 5. 脚本推送 → `POST /api/admin/update` 触发立即检查 → 轮询 `GET /api/version` 直到线上 commit 等于本地 `HEAD`（最长 90s）。回报改动清单并提示「刷新网址即可」。
 6. `CHANGELOG.md` 记录本轮全部改动（含用户原话要点）。
+7. 回填需求状态：`sh scripts/requests.sh done <id> "实现说明" <版本>`（批量需求逐条回填；`doing` / `reopen` / `reject` / `drop` 同理）。服务端广播 `studio-requests`，管理端页面实时显示「已实现 · vX.X.X」与说明，闭环完成。
 
 自动更新链路：
 
@@ -210,6 +212,10 @@ push 到 GitHub main
 本轮已落地改进（1.4.0）：
 - 「客户端只有联机大厅的内容，工作台才能更改游戏内容」→ 访客默认只渲染联机大厅（创作区 / 链路监控 / 创作区导航均通过 `body:not(.admin-mode)` 隐藏）；管理员访问 `/?admin=1` 输入 `UPDATE_TOKEN`，经 `POST /api/admin/login` 校验通过后写入 `localStorage.wb_admin` 并给 `<body>` 加 `admin-mode`；顶栏「退出管理」清除令牌回到纯大厅；同时 `POST /api/studio/generate|apply|reset|logic`、`/api/ops` 与 `/api/admin/*` 全部校验 `x-update-token`，访客绕过页面直接请求返回 401（`GET /api/studio`、`GET /api/lobby` 保持公开只读）。
 - 「进入某个游戏类型房间后，联机大厅显示在线人数，方便确定加入哪个游戏」→ `RoomManager.lobbySummary()` + `GET /api/lobby` + Socket 事件 `lobby-stats`（新连接即发、建房/加入/开局/结算/离开/掉线/重连/解散等节点实时推送，由 `_notifyLobby()` 触发）；前端每张玩法卡显示「在线 N 人 · 可加入 M 间」，大厅新增「在线房间 · 等待加入」列表显示房号 / 房主昵称 / 规则摘要，点「加入房间」即可入座，未填昵称会提示先填。
+
+本轮已落地改进（1.5.0）：
+- 「游戏创作区要有更多自由度（比如贪吃蛇增设不同皮肤），预设不实际，所以创作区对应位置增加对话框，我可以自由地让你改动迭代对应游戏，然后你对接到代码中实现」→ 新增 `server/requests.js` 需求池（`data/requests.json` 持久化，自动更新不覆盖）+ 5 个受保护接口（列表 / 待办指令 / 提交 / 回填状态 / 删除）+ Socket `studio-requests` 实时广播；创作区新增「💬 自由迭代」页签（`public/requests.js` 对话气泡、复制待办指令、状态回填展示）与四层创作面板共 5 个「就此提需求」快捷入口（自动带层级 / 当前游戏）；`scripts/requests.sh` 让助手 `list`/`prompt` 拉需求、`done` 回填实现，形成不依赖预设的闭环。
+- 同轮用该闭环落地首个自由度案例「双人贪吃蛇多皮肤」：`server/games/snake.js` 新增 `SKINS`（经典青橙 / 霓虹紫绿 / 熔岩红金 / 深海蓝白 / 极简黑白）与 `skin` 字段、预设、快照字段，`catalog()` 下发 skins；创作区底层逻辑自动生成皮肤下拉（工作台设默认并热重开等待房），房间内新增「蛇皮肤」下拉让玩家本地覆盖（`localStorage.wb_snake_skin`），`public/client.js` 按皮肤绘制双蛇 / 食物渐变 / 棋盘格纹。新增一套皮肤只需在 `SKINS` 追加一项。
 
 ---
 

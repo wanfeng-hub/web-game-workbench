@@ -17,6 +17,20 @@ const DIR_NAMES = { '0,-1': 'up', '0,1': 'down', '-1,0': 'left', '1,0': 'right' 
 const SEATS = ['青蛇', '橙蛇'];
 const REASONS = { wall: '撞墙出局', self: '撞到自己', body: '撞上对手', headon: '迎头相撞' };
 
+/**
+ * 皮肤方案（1.5.0 首个「自由迭代需求」案例）
+ * 服务端只下发 skin id，具体配色随 /api/catalog 下发；玩家可在房间内本地覆盖，不影响判定。
+ * 新增皮肤只需在此追加一项：创作区底层逻辑表单、预设、目录与前端渲染自动适配。
+ */
+const SKINS = [
+  { id: 'classic', name: '经典青橙', snakes: ['#22d3ee', '#fb923c'], head: '#ffffff', food: ['#ffd0c0', '#ff6b5d', '#c32222'], glow: '#ff5d5d', grid: 'rgba(255,255,255,0.035)' },
+  { id: 'neon', name: '霓虹紫绿', snakes: ['#a855f7', '#4ade80'], head: '#f5f0ff', food: ['#fef3c7', '#facc15', '#ca8a04'], glow: '#facc15', grid: 'rgba(168,85,247,0.075)' },
+  { id: 'lava', name: '熔岩红金', snakes: ['#ef4444', '#f59e0b'], head: '#fff4e6', food: ['#ffedd5', '#fb923c', '#b91c1c'], glow: '#fb923c', grid: 'rgba(239,68,68,0.075)' },
+  { id: 'ocean', name: '深海蓝白', snakes: ['#38bdf8', '#e2e8f0'], head: '#ffffff', food: ['#d1fae5', '#34d399', '#047857'], glow: '#34d399', grid: 'rgba(56,189,248,0.065)' },
+  { id: 'mono', name: '极简黑白', snakes: ['#334155', '#94a3b8'], head: '#ffffff', food: ['#ffffff', '#cbd5e1', '#334155'], glow: '#ffffff', grid: 'rgba(255,255,255,0.05)' },
+];
+const SKIN_IDS = SKINS.map((s) => s.id);
+
 function mulberry32(a) {
   return function () {
     a |= 0;
@@ -52,6 +66,7 @@ class SnakeGame {
     this.rows = size;
     this.size = size;
     this.wrap = cfg.wrap ? 1 : 0;
+    this.skin = SKIN_IDS.includes(String(cfg.skin)) ? String(cfg.skin) : 'classic';
     this.speedMs = Number(cfg.speedMs) || 150;
     this.tickMs = this.speedMs;
     const seed = Number.isFinite(Number(cfg.rngSeed)) ? Number(cfg.rngSeed) : ((Date.now() & 0x7fffffff) ^ Math.floor(Math.random() * 1e9));
@@ -231,6 +246,7 @@ class SnakeGame {
       lastMove: null,
       winLine: [],
       wrap: this.wrap,
+      skin: this.skin,
       speedMs: this.speedMs,
       tickMs: this.tickMs,
       eatSeq: this.eatSeq,
@@ -292,14 +308,22 @@ const def = {
         { id: 1, name: '穿墙模式（环绕）' },
       ],
     },
+    {
+      key: 'skin',
+      label: '默认皮肤（玩家可在房间内自行覆盖）',
+      type: 'select',
+      options: SKINS.map((s) => ({ id: s.id, name: s.name })),
+    },
   ],
+  skins: SKINS,
   presets: [
-    { id: 'classic', name: '经典 19×19 · 150ms · 撞墙', cfg: { size: 19, speedMs: 150, wrap: 0 } },
-    { id: 'fast', name: '极速 17×17 · 100ms · 撞墙', cfg: { size: 17, speedMs: 100, wrap: 0 } },
-    { id: 'wrap', name: '穿墙 19×19 · 160ms · 环绕', cfg: { size: 19, speedMs: 160, wrap: 1 } },
-    { id: 'chill', name: '休闲 21×21 · 220ms · 穿墙', cfg: { size: 21, speedMs: 220, wrap: 1 } },
+    { id: 'classic', name: '经典 19×19 · 150ms · 撞墙', cfg: { size: 19, speedMs: 150, wrap: 0, skin: 'classic' } },
+    { id: 'fast', name: '极速 17×17 · 100ms · 撞墙', cfg: { size: 17, speedMs: 100, wrap: 0, skin: 'neon' } },
+    { id: 'wrap', name: '穿墙 19×19 · 160ms · 环绕', cfg: { size: 19, speedMs: 160, wrap: 1, skin: 'ocean' } },
+    { id: 'chill', name: '休闲 21×21 · 220ms · 穿墙', cfg: { size: 21, speedMs: 220, wrap: 1, skin: 'mono' } },
+    { id: 'lava', name: '熔岩 17×17 · 130ms · 撞墙', cfg: { size: 17, speedMs: 130, wrap: 0, skin: 'lava' } },
   ],
-  defaults: { size: 19, speedMs: 150, wrap: 0 },
+  defaults: { size: 19, speedMs: 150, wrap: 0, skin: 'classic' },
   sanitize(input, base) {
     const b = { ...def.defaults, ...(base && typeof base === 'object' ? base : {}) };
     const src = input && typeof input === 'object' ? input : {};
@@ -312,10 +336,12 @@ const def = {
       size: sizes.includes(size) ? size : b.size,
       speedMs: speeds.includes(speedMs) ? speedMs : b.speedMs,
       wrap: wrap === 0 ? 0 : wrap === 1 ? 1 : b.wrap ? 1 : 0,
+      skin: SKIN_IDS.includes(String(src.skin)) ? String(src.skin) : SKIN_IDS.includes(b.skin) ? b.skin : 'classic',
     };
   },
   describe(cfg) {
-    return `${cfg.size}×${cfg.size} 棋盘 · ${cfg.speedMs}ms/步 · ${cfg.wrap ? '可穿墙环绕' : '撞墙出局'} · 吃果生长`;
+    const skinName = (SKINS.find((s) => s.id === cfg.skin) || SKINS[0]).name;
+    return `${cfg.size}×${cfg.size} 棋盘 · ${cfg.speedMs}ms/步 · ${cfg.wrap ? '可穿墙环绕' : '撞墙出局'} · ${skinName}皮肤 · 吃果生长`;
   },
   createEngine(cfg) {
     return new SnakeGame(cfg);
@@ -325,4 +351,4 @@ const def = {
   },
 };
 
-module.exports = { SnakeGame, def, normDir };
+module.exports = { SnakeGame, def, normDir, SKINS, SKIN_IDS };

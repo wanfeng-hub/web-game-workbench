@@ -14,6 +14,7 @@ const games = require('../server/games');
 const { GridGame } = require('../server/games/grid');
 const { SnakeGame } = require('../server/games/snake');
 const generator = require('../server/generator');
+const requestsModule = require('../server/requests');
 const { startServer } = require('../server/index.js');
 
 let passed = 0;
@@ -799,7 +800,7 @@ async function testServer() {
     const health = await http.getJson('/health');
     eq(health.status, 200, '/health 返回 200');
     eq(health.body.ok, true, '/health ok=true');
-    inc(health.body.version, '1.4.0', '/health 版本为 1.4.0');
+    inc(health.body.version, '1.5.0', '/health 版本为 1.5.0');
     eq(health.body.autoUpdate, false, '测试实例关闭自动更新');
 
     const ver = await http.getJson('/api/version');
@@ -991,6 +992,66 @@ async function testServer() {
     const logicSmall = await http.postJson('/api/studio/logic', { game: 'gomoku', size: 13, winLength: 4 });
     eq(logicSmall.body.state.logic.gomoku.size, 13, '联机测试用 13 路五子棋');
 
+    /* ----------------------------- 自由迭代需求 API ----------------------------- */
+    const reqList0 = await http.getJson('/api/studio/requests');
+    eq(reqList0.status, 200, '需求列表接口可访问');
+    eq(reqList0.body.ok, true, '需求列表 ok=true');
+    eq(reqList0.body.requests.length, 0, '初始需求列表为空');
+    eq(reqList0.body.stats.total, 0, '需求列表带统计');
+    ok(Array.isArray(reqList0.body.layers), '需求列表带层级选项');
+
+    const reqBad = await http.postJson('/api/studio/requests', { text: '' });
+    eq(reqBad.status, 400, '空需求返回 400');
+    eq(reqBad.body.ok, false, '空需求响应 ok:false');
+    const reqBadGame = await http.postJson('/api/studio/requests', { game: 'chess', text: '加个象棋' });
+    eq(reqBadGame.status, 400, '未知游戏需求返回 400');
+
+    const reqCreate = await http.postJson('/api/studio/requests', { game: 'snake', layer: 'gameplay', text: '贪吃蛇增设不同皮肤，玩家可在房间内自选' });
+    eq(reqCreate.status, 200, '提交需求成功');
+    eq(reqCreate.body.ok, true, '提交需求 ok=true');
+    eq(reqCreate.body.request.status, 'pending', '提交后状态待实现');
+    eq(reqCreate.body.stats.pending, 1, '提交后待实现统计为 1');
+    const reqId = reqCreate.body.request.id;
+    const reqCreate2 = await http.postJson('/api/studio/requests', { text: '全站换水墨风背景' });
+    eq(reqCreate2.status, 200, '全站需求提交成功');
+
+    const reqList1 = await http.getJson('/api/studio/requests');
+    eq(reqList1.body.requests.length, 2, '列表返回两条需求');
+    eq(reqList1.body.requests[0].id, reqId, '列表按时间顺序返回');
+    eq(reqList1.body.stats.pending, 2, '两条待实现');
+
+    const reqPrompt = await http.getJson('/api/studio/requests/prompt');
+    eq(reqPrompt.status, 200, '待办指令接口可访问');
+    inc(reqPrompt.body.prompt, '[双人贪吃蛇 · 玩法机制]', '待办指令含目标与层级');
+    inc(reqPrompt.body.prompt, '增设不同皮肤', '待办指令含需求原文');
+
+    const reqUpdBad = await http.postJson('/api/studio/requests/update', { id: 'nope', status: 'done' });
+    eq(reqUpdBad.status, 400, '更新不存在需求返回 400');
+    const reqUpd = await http.postJson('/api/studio/requests/update', { id: reqId, status: 'done', note: '已新增 5 套皮肤，房间内可切换', version: '1.5.0' });
+    eq(reqUpd.status, 200, '回填需求状态成功');
+    eq(reqUpd.body.request.status, 'done', '状态回填为已实现');
+    eq(reqUpd.body.stats.done, 1, '统计含 1 条已实现');
+    inc((await http.getJson('/api/studio/requests/prompt')).body.prompt, '全站', '已完成需求不再进入待办指令，仅剩全站需求');
+    const reqRm = await http.postJson('/api/studio/requests/remove', { id: reqCreate2.body.request.id });
+    eq(reqRm.status, 200, '删除需求成功');
+    eq((await http.getJson('/api/studio/requests')).body.stats.total, 1, '删除后仅剩 1 条');
+    ok(fs.existsSync(path.join(tmpDir, 'requests.json')), '需求持久化到与 studio.json 同目录的独立文件');
+
+    /* ----------------------------- 贪吃蛇皮肤（自由迭代案例） ----------------------------- */
+    const snakeCat = cat.body.games.find((g) => g.id === 'snake');
+    eq(snakeCat.skins.length, 5, '目录返回 5 套贪吃蛇皮肤');
+    ok(snakeCat.skins.every((s) => s.id && s.name && s.snakes.length === 2 && s.food.length === 3), '每套皮肤含双蛇配色与食物渐变');
+    eq(snakeCat.fields.some((f) => f.key === 'skin' && f.options.length === 5), true, '创作区表单自动出现皮肤下拉');
+    eq(snakeCat.defaults.skin, 'classic', '默认皮肤为经典青橙');
+    const skinLogic = await http.postJson('/api/studio/logic', { game: 'snake', skin: 'neon' });
+    eq(skinLogic.status, 200, '创作区可切换默认皮肤');
+    eq(skinLogic.body.cfg.skin, 'neon', '默认皮肤切到霓虹紫绿');
+    inc(skinLogic.body.summary, '霓虹紫绿', '规则摘要反映当前皮肤');
+    const skinBad = await http.postJson('/api/studio/logic', { game: 'snake', skin: 'not-exist' });
+    eq(skinBad.body.cfg.skin, 'classic', '非法皮肤回落到插件默认皮肤');
+    await http.postJson('/api/studio/logic', { game: 'snake', skin: 'classic' });
+    eq(games.getDef('snake').sanitize({ skin: 'nope' }, { skin: 'lava' }).skin, 'lava', 'sanitize 保留合法基准皮肤');
+
     /* ----------------------------- 管理员令牌 ----------------------------- */
     process.env.UPDATE_TOKEN = 'test-secret';
     const noToken = await http.postJson('/api/admin/pause', { paused: true });
@@ -1015,6 +1076,14 @@ async function testServer() {
     eq(logic401.status, 401, '底层逻辑修改接口对访客返回 401');
     const ops401 = await http.getJson('/api/ops');
     eq(ops401.status, 401, '链路监控接口对访客返回 401');
+    const reqList401 = await http.getJson('/api/studio/requests');
+    eq(reqList401.status, 401, '需求列表对访客返回 401');
+    const reqAdd401 = await http.postJson('/api/studio/requests', { text: '访客乱提需求' });
+    eq(reqAdd401.status, 401, '提交需求对访客返回 401');
+    const reqUpd401 = await http.postJson('/api/studio/requests/update', { id: 'x', status: 'done' });
+    eq(reqUpd401.status, 401, '回填需求状态对访客返回 401');
+    const reqPrompt401 = await http.getJson('/api/studio/requests/prompt');
+    eq(reqPrompt401.status, 401, '待办指令接口对访客返回 401');
     // 访客可读、可看大厅
     const studioRead = await http.getJson('/api/studio');
     eq(studioRead.status, 200, '创作区配置读取保持公开（访客渲染已采用外观）');
@@ -1039,6 +1108,9 @@ async function testServer() {
     eq(genOk.body.candidates.length, 1, '带令牌生成返回候选');
     const logicOk = await http.postJson('/api/studio/logic', { game: 'gomoku', size: 13, winLength: 4 }, { 'x-update-token': 'test-secret' });
     eq(logicOk.status, 200, '带令牌可修改底层逻辑');
+    const reqListOk = await http.getJson('/api/studio/requests', { 'x-update-token': 'test-secret' });
+    eq(reqListOk.status, 200, '带令牌可读需求列表');
+    eq(reqListOk.body.stats.total, 1, '带令牌看到持久化的需求');
     delete process.env.UPDATE_TOKEN;
 
     /* ----------------------------- 联机：五子棋全流程 ----------------------------- */
@@ -1216,7 +1288,7 @@ async function testServer() {
     eq(lobbyEmptyAgain.totals.rooms, 0, '大厅统计房间数归零');
 
     /* ----------------------------- 快速匹配：只匹配同类游戏 ----------------------------- */
-    await http.postJson('/api/studio/logic', { game: 'snake', size: 13, speedMs: 260, wrap: 1 });
+    await http.postJson('/api/studio/logic', { game: 'snake', size: 13, speedMs: 260, wrap: 1, skin: 'ocean' });
     const F = await newClient();
     const G = await newClient();
     const H = await newClient();
@@ -1230,6 +1302,8 @@ async function testServer() {
     eq(F.latestRoom.cfg.size, 13, '蛇房使用最新逻辑 13×13');
     eq(F.latestRoom.cfg.speedMs, 260, '蛇房使用最新逻辑 260ms');
     eq(F.latestRoom.cfg.wrap, 1, '蛇房使用最新逻辑穿墙');
+    eq(F.latestRoom.cfg.skin, 'ocean', '蛇房使用工作台设定的深海蓝白皮肤');
+    inc(F.latestRoom.summary, '深海蓝白', '蛇房摘要反映当前皮肤');
     inc(F.latestRoom.summary, '穿墙', '蛇房摘要反映穿墙规则');
     eq(F.latestRoom.players[0].label, '青蛇', '蛇房座位称呼为青蛇');
 
@@ -1260,10 +1334,12 @@ async function testServer() {
     eq(lobbyWith4.joinable[0].gameId, 'connect4', '可加入房间带游戏类型');
 
     // 规则热更新：等待中的房间自动使用新规则，对局中/其他游戏不受影响
-    const hot = await http.postJson('/api/studio/logic', { game: 'snake', size: 13, speedMs: 100, wrap: 0 });
+    const hot = await http.postJson('/api/studio/logic', { game: 'snake', size: 13, speedMs: 100, wrap: 0, skin: 'lava' });
     eq(hot.body.restarted >= 1, true, '热更新命中等待中的贪吃蛇房间');
     await waitFor(() => F.latestRoom && F.latestRoom.cfg.speedMs === 100, 2000, '等待中的蛇房热更新到 100ms');
     eq(F.latestRoom.cfg.wrap, 0, '蛇房热更新回撞墙模式');
+    eq(F.latestRoom.cfg.skin, 'lava', '蛇房热更新到熔岩红金皮肤');
+    inc(F.latestRoom.summary, '熔岩红金', '蛇房摘要皮肤热更新');
     inc(F.latestRoom.summary, '撞墙出局', '蛇房摘要热更新');
     eq(H.latestRoom.cfg.cols, 7, '其他游戏房间不受蛇规则影响（四子棋仍 7 列）');
     eq(H.latestRoom.cfg.winLength, 4, '四子棋连子规则不受影响');
@@ -1276,6 +1352,7 @@ async function testServer() {
     await waitFor(() => F.latestRoom && F.latestRoom.status === 'playing', 2000, '贪吃蛇开局');
     eq(F.latestRoom.engine.kind, 'snake', '开局引擎为 snake');
     eq(F.latestRoom.engine.tickMs, 100, '引擎 tickMs 随规则热更新为 100');
+    eq(F.latestRoom.engine.skin, 'lava', '开局快照下发当前皮肤 id');
     eq(F.latestRoom.engine.snakes.length, 2, '开局两条蛇');
     eq(F.latestRoom.engine.wrap, 0, '开局为撞墙模式');
     eq(F.latestRoom.engine.current, 0, '实时游戏无当前回合');
@@ -1491,6 +1568,9 @@ async function testServer() {
       const ops2 = (await http2.getJson('/api/ops')).body;
       eq(ops2.rooms.total, 0, '重启后房间为空（内存房间不持久化）');
       eq(ops2.paused, false, '重启后暂停状态复位');
+      const reqRestart = (await http2.getJson('/api/studio/requests')).body;
+      eq(reqRestart.stats.total, 1, '重启后自由迭代需求仍持久化');
+      eq(reqRestart.requests[0].status, 'done', '重启后需求实现状态保持');
       // 暂停状态不影响新进程
       // 可交互仍正常
       const C2 = await connectClient(info2.url);
@@ -1527,6 +1607,85 @@ async function testServer() {
 }
 
 /* ========================================================================== */
+/* 6. 自由迭代需求模块（创作区对话框的服务端）                                  */
+/* ========================================================================== */
+
+function testRequestsModule() {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'wb-req-'));
+  const file = path.join(dir, 'requests.json');
+  try {
+    requestsModule.init({ file, persist: true });
+    const s0 = requestsModule.snapshot();
+    eq(s0.ok, true, '需求快照 ok=true');
+    eq(s0.requests.length, 0, '初始需求为空');
+    eq(s0.stats.total, 0, '初始统计为 0');
+    ok(s0.layers.includes('gameplay'), '快照带改动层级选项');
+    eq(s0.layerNames.logic, '底层规则', '快照带层级中文名');
+
+    eq(requestsModule.create({ text: '  ' }).ok, false, '空需求被拒');
+    eq(requestsModule.create({ game: 'chess', text: '下棋' }).ok, false, '未知游戏被拒');
+    eq(requestsModule.create({ layer: 'nope', text: '乱层' }).ok, false, '未知层级被拒');
+    eq(requestsModule.create({ text: 'x'.repeat(1500) }).ok, true, '过长文本被截断后仍成为合法需求');
+    eq(requestsModule.snapshot().stats.total, 1, '截断后的需求计入统计');
+    const longReq = requestsModule.snapshot().requests[0];
+    eq(longReq.text.length, 1000, '需求文本被截断到 1000 字符');
+
+    const a = requestsModule.create({ game: 'snake', layer: 'gameplay', text: '增设不同皮肤，玩家进房后可自己选' });
+    eq(a.ok, true, '可针对具体游戏与层级提需求');
+    eq(a.request.status, 'pending', '新需求为待实现');
+    eq(a.request.game, 'snake', '需求记录目标游戏');
+    eq(a.request.layer, 'gameplay', '需求记录改动层级');
+    ok(a.request.id.indexOf('req-') === 0, '需求带唯一 id');
+    eq(typeof a.request.createdAt, 'number', '需求带创建时间');
+
+    const b = requestsModule.create({ text: '全站换一套水墨风背景' });
+    eq(b.request.game, '*', '未指定游戏时归为全站');
+    eq(b.request.layer, 'any', '未指定层级时归为整体');
+    eq(requestsModule.snapshot().stats.total, 3, '统计含全部需求');
+    eq(requestsModule.snapshot().stats.pending, 3, '三条均为待实现');
+
+    const p1 = requestsModule.promptFor();
+    inc(p1, '改进（来自游戏创作区 · 自由迭代需求）', '待办指令带说明头');
+    inc(p1, '[双人贪吃蛇 · 玩法机制]', '待办指令带游戏与层级标签');
+    inc(p1, '增设不同皮肤', '待办指令含需求原文');
+    inc(p1, '[全站 · 整体 / 不限]', '待办指令含全站需求');
+
+    eq(requestsModule.update({ id: 'missing', status: 'done' }).ok, false, '更新不存在需求被拒');
+    eq(requestsModule.update({ id: a.request.id, status: 'nope' }).ok, false, '未知状态被拒');
+    const u1 = requestsModule.update({ id: a.request.id, status: 'doing' });
+    eq(u1.request.status, 'doing', '状态可更新为实现中');
+    const u2 = requestsModule.update({ id: a.request.id, status: 'done', note: '已新增 5 套皮肤并在房间内可切换', version: '1.5.0' });
+    eq(u2.request.status, 'done', '状态可更新为已实现');
+    eq(u2.request.version, '1.5.0', '回填实现版本');
+    inc(u2.request.note, '5 套皮肤', '回填实现说明');
+    eq(requestsModule.snapshot().stats.done, 1, '已实现统计正确');
+    eq(requestsModule.snapshot().stats.pending, 2, '待实现统计正确');
+    ok(!requestsModule.promptFor().includes('增设不同皮肤'), '已实现需求不再进入待办指令');
+
+    eq(fs.existsSync(file), true, '需求持久化到独立文件');
+    const raw = JSON.parse(fs.readFileSync(file, 'utf8'));
+    eq(raw.requests.length, 3, '持久化文件含 3 条需求');
+
+    // 重启后恢复（模拟容器重启 / 服务重启）
+    requestsModule.init({ file, persist: true });
+    const s2 = requestsModule.snapshot();
+    eq(s2.requests.length, 3, '重启后需求恢复');
+    eq(s2.requests.find((r) => r.id === a.request.id).status, 'done', '重启后状态保持');
+    eq(s2.stats.done, 1, '重启后统计保持');
+
+    eq(requestsModule.remove({ id: longReq.id }).ok, true, '可删除需求');
+    eq(requestsModule.snapshot().stats.total, 2, '删除后统计更新');
+    eq(requestsModule.remove({ id: longReq.id }).ok, false, '重复删除被拒');
+
+    // 上限保护
+    for (let i = 0; i < requestsModule.LIMIT + 5; i++) requestsModule.create({ text: '批量需求 ' + i });
+    eq(requestsModule.snapshot().stats.total, requestsModule.LIMIT, '需求池不超过上限');
+  } finally {
+    try { fs.rmSync(dir, { recursive: true, force: true }); } catch (e) { /* ignore */ }
+  }
+}
+
+/* ========================================================================== */
 /* 运行全部                                                                   */
 /* ========================================================================== */
 
@@ -1538,6 +1697,7 @@ async function main() {
     ['黑白棋引擎', testReversi],
     ['贪吃蛇引擎', testSnake],
     ['创作区生成器', testGenerator],
+    ['自由迭代需求模块', testRequestsModule],
   ];
   for (const [name, fn] of parts) {
     const before = passed;

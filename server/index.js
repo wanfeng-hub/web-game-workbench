@@ -11,6 +11,7 @@ const path = require('path');
 const { Server } = require('socket.io');
 const games = require('./games');
 const studio = require('./studio');
+const requests = require('./requests');
 const updater = require('./updater');
 const { RoomManager } = require('./rooms');
 
@@ -33,6 +34,14 @@ function startServer(options = {}) {
     persist: options.persist,
     onChange(state) {
       if (io) io.emit('studio-update', state);
+    },
+  });
+
+  requests.init({
+    file: options.requestsFile || (options.studioFile ? path.join(path.dirname(options.studioFile), 'requests.json') : undefined),
+    persist: options.persist,
+    onChange(state) {
+      if (io) io.emit('studio-requests', state);
     },
   });
 
@@ -152,6 +161,35 @@ function startServer(options = {}) {
     if (!r.ok) return res.status(400).json(r);
     const restarted = manager.applyLogic(r.game);
     return res.json({ ok: true, game: r.game, cfg: r.cfg, summary: r.summary, restarted, state: r.state });
+  });
+
+  /* ------------------------------- 自由迭代需求（仅管理员） ------------------------------- */
+  // 创作区「自由迭代」对话框：管理员用自然语言提需求 → 持久化 → 助手拉走改代码并回填状态
+
+  app.get('/api/studio/requests', adminGuard, (req, res) => {
+    res.json(requests.snapshot());
+  });
+
+  app.post('/api/studio/requests', adminGuard, (req, res) => {
+    const r = requests.create(req.body || {});
+    if (!r.ok) return res.status(400).json(r);
+    return res.json({ ok: true, request: r.request, stats: r.state.stats });
+  });
+
+  app.post('/api/studio/requests/update', adminGuard, (req, res) => {
+    const r = requests.update(req.body || {});
+    if (!r.ok) return res.status(400).json(r);
+    return res.json({ ok: true, request: r.request, stats: r.state.stats });
+  });
+
+  app.post('/api/studio/requests/remove', adminGuard, (req, res) => {
+    const r = requests.remove(req.body || {});
+    if (!r.ok) return res.status(400).json(r);
+    return res.json({ ok: true, id: r.id, stats: r.state.stats });
+  });
+
+  app.get('/api/studio/requests/prompt', adminGuard, (req, res) => {
+    res.json({ ok: true, prompt: requests.promptFor(), stats: requests.stats() });
   });
 
   /* ------------------------------- 运行链路监控（仅管理员） ------------------------------- */
@@ -294,6 +332,8 @@ function startServer(options = {}) {
     };
     // 新连接立刻收到一份大厅统计（各游戏在线人数 + 可加入房间）
     socket.emit('lobby-stats', manager.lobbySummary());
+    // 管理端多开时也能实时看到需求状态回填
+    socket.emit('studio-requests', requests.snapshot());
 
     socket.on('create-room', (payload, ack) => {
       const p = payload || {};
@@ -376,6 +416,7 @@ function startServer(options = {}) {
         io,
         manager,
         studio,
+        requests,
         updater,
         port: actualPort,
         url: `http://127.0.0.1:${actualPort}`,

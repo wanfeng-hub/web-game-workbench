@@ -40,6 +40,7 @@
   var prevSnap = { code: null, moveCount: 0, eatSeq: 0, winner: 0 };
 
   var snakeVisTimer = null;
+  var snakeSkinOverride = localStorage.getItem('wb_snake_skin') || '';
   var announceTimer = null;
   var dragging = false;
 
@@ -60,6 +61,46 @@
   function findDef(id) {
     for (var i = 0; i < catalog.length; i++) if (catalog[i].id === id) return catalog[i];
     return null;
+  }
+
+  /* ------------------------------- 贪吃蛇皮肤 ------------------------------- */
+
+  var FALLBACK_SKINS = [
+    { id: 'classic', name: '经典青橙', snakes: ['#22d3ee', '#fb923c'], head: '#ffffff', food: ['#ffd0c0', '#ff6b5d', '#c32222'], glow: '#ff5d5d', grid: 'rgba(255,255,255,0.035)' },
+  ];
+
+  function snakeSkins() {
+    var d = findDef('snake');
+    return d && d.skins && d.skins.length ? d.skins : FALLBACK_SKINS;
+  }
+
+  function activeSnakeSkin(eng) {
+    var id = snakeSkinOverride || (eng && eng.skin) || 'classic';
+    var list = snakeSkins();
+    for (var i = 0; i < list.length; i++) if (list[i].id === id) return list[i];
+    return list[0];
+  }
+
+  function renderSnakeSkinRow() {
+    var row = $('snakeSkinRow');
+    var sel = $('snakeSkinSelect');
+    if (!row || !sel) return;
+    if (!room || room.view !== 'snake') { row.classList.add('hidden'); return; }
+    row.classList.remove('hidden');
+    var list = snakeSkins();
+    var keep = snakeSkinOverride || '';
+    var key = list.map(function (s) { return s.id; }).join(',');
+    if (sel.getAttribute('data-skins') !== key) {
+      sel.textContent = '';
+      sel.appendChild(new Option('跟随工作台默认', ''));
+      list.forEach(function (s) { sel.appendChild(new Option(s.name, s.id)); });
+      sel.setAttribute('data-skins', key);
+    }
+    var defaultId = (room.engine && room.engine.skin) || 'classic';
+    var defaultSkin = list[0];
+    for (var i = 0; i < list.length; i++) if (list[i].id === defaultId) defaultSkin = list[i];
+    if (sel.options.length) sel.options[0].text = '跟随工作台默认（' + defaultSkin.name + '）';
+    sel.value = keep;
   }
 
   /* ------------------------------- 昵称与身份 ------------------------------- */
@@ -721,10 +762,11 @@
       actionRow.classList.add('hidden');
     }
 
-    // 贪吃蛇方向键与提示
+    // 贪吃蛇方向键、皮肤选择与提示
     var pad = $('snakePad');
     if (room.view === 'snake') pad.classList.remove('hidden');
     else pad.classList.add('hidden');
+    renderSnakeSkinRow();
 
     var hint = $('controlHint');
     if (!hint) { /* noop */ } else if (room.view === 'snake') {
@@ -1049,6 +1091,7 @@
   }
 
   function drawSnake(ctx, cssW, cssH, eng, pal) {
+    var skin = activeSnakeSkin(eng);
     var cols = eng.cols, rows = eng.rows;
     var pad = 8;
     var cellW = (cssW - pad * 2) / cols;
@@ -1065,7 +1108,7 @@
     for (var y = 0; y < rows; y++) {
       for (var x = 0; x < cols; x++) {
         if ((x + y) % 2 === 0) {
-          ctx.fillStyle = 'rgba(255,255,255,0.035)';
+          ctx.fillStyle = skin.grid || 'rgba(255,255,255,0.035)';
           ctx.fillRect(pad + x * cellW, pad + y * cellH, cellW, cellH);
         }
       }
@@ -1080,12 +1123,13 @@
       var pulse = 0.5 + 0.5 * Math.sin(Date.now() / 220);
       var fr = Math.min(cellW, cellH) * (0.24 + 0.05 * pulse);
       ctx.save();
-      ctx.shadowColor = '#ff5d5d';
+      ctx.shadowColor = skin.glow || '#ff5d5d';
       ctx.shadowBlur = 14 + 8 * pulse;
       var fg = ctx.createRadialGradient(fc.x - fr * 0.3, fc.y - fr * 0.3, fr * 0.1, fc.x, fc.y, fr);
-      fg.addColorStop(0, '#ffd0c0');
-      fg.addColorStop(0.5, '#ff6b5d');
-      fg.addColorStop(1, '#c32222');
+      var foodColors = skin.food || ['#ffd0c0', '#ff6b5d', '#c32222'];
+      fg.addColorStop(0, foodColors[0]);
+      fg.addColorStop(0.5, foodColors[1]);
+      fg.addColorStop(1, foodColors[2]);
       ctx.fillStyle = fg;
       ctx.beginPath();
       ctx.arc(fc.x, fc.y, fr, 0, Math.PI * 2);
@@ -1094,9 +1138,9 @@
     }
 
     // 蛇
-    var paletteSnake = ['#22d3ee', '#fb923c'];
+    var paletteSnake = skin.snakes || ['#22d3ee', '#fb923c'];
     (eng.snakes || []).forEach(function (s, idx) {
-      var baseColor = paletteSnake[idx] || '#22d3ee';
+      var baseColor = paletteSnake[idx] || paletteSnake[0];
       var body = s.body || [];
       for (var k = body.length - 1; k >= 0; k--) {
         var c = cellCenter(lastMetrics, body[k].x, body[k].y);
@@ -1104,7 +1148,7 @@
         var w = cellW * (1 - shrink);
         var h = cellH * (1 - shrink);
         ctx.globalAlpha = s.alive ? 1 : 0.3;
-        ctx.fillStyle = k === 0 ? '#ffffff' : baseColor;
+        ctx.fillStyle = k === 0 ? (skin.head || '#ffffff') : baseColor;
         if (k === 0) {
           // 蛇头：白边 + 本色填充
           roundRect(ctx, c.x - w / 2, c.y - h / 2, w, h, Math.min(w, h) * 0.32);
@@ -1355,11 +1399,13 @@
       pollOps();
       if (opsTimer) clearInterval(opsTimer);
       opsTimer = setInterval(pollOps, 3000);
+      if (window.RequestDesk && window.RequestDesk.start) window.RequestDesk.start();
     } else {
       if (opsTimer) {
         clearInterval(opsTimer);
         opsTimer = null;
       }
+      if (window.RequestDesk && window.RequestDesk.stop) window.RequestDesk.stop();
       if (tokenInput) tokenInput.value = '';
     }
   }
@@ -1615,6 +1661,15 @@
 
     var board = $('board');
     if (board) board.addEventListener('click', onBoardClick);
+    var skinSel = $('snakeSkinSelect');
+    if (skinSel) skinSel.addEventListener('change', function () {
+      snakeSkinOverride = skinSel.value || '';
+      try {
+        if (snakeSkinOverride) localStorage.setItem('wb_snake_skin', snakeSkinOverride);
+        else localStorage.removeItem('wb_snake_skin');
+      } catch (e) { /* ignore */ }
+      if (room && room.engine) drawBoard();
+    });
     document.addEventListener('keydown', onKeyDown);
 
     var padButtons = document.querySelectorAll('#snakePad .pad-btn');
@@ -1665,6 +1720,7 @@
       renderGameCards();
       loadLobby();
       initSocket();
+      if (window.RequestDesk && window.RequestDesk.attachSocket) window.RequestDesk.attachSocket(socket);
       var p = window.Studio && window.Studio.init ? window.Studio.init({ socket: socket, catalog: catalog, initialTab: window.__wbInitialTab }) : null;
       if (p && p.then) {
         p.then(function (s) {
