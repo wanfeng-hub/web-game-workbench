@@ -15,6 +15,7 @@ const { GridGame } = require('../server/games/grid');
 const { SnakeGame } = require('../server/games/snake');
 const generator = require('../server/generator');
 const requestsModule = require('../server/requests');
+require('../public/snake-art.js'); // 五行元素美术引擎：挂到 globalThis.SnakeArt 供路径几何单测
 const { startServer } = require('../server/index.js');
 
 let passed = 0;
@@ -800,7 +801,7 @@ async function testServer() {
     const health = await http.getJson('/health');
     eq(health.status, 200, '/health 返回 200');
     eq(health.body.ok, true, '/health ok=true');
-    inc(health.body.version, '1.6.1', '/health 版本为 1.6.1');
+    inc(health.body.version, '1.7.0', '/health 版本为 1.7.0');
     eq(health.body.autoUpdate, false, '测试实例关闭自动更新');
 
     const ver = await http.getJson('/api/version');
@@ -859,6 +860,24 @@ async function testServer() {
     eq(jsRes.status, 200, 'client.js 可访问');
     eq((await fetch(base + '/studio.js')).status, 200, 'studio.js 可访问');
     eq((await fetch(base + '/socket.io/socket.io.js')).status, 200, 'socket.io 客户端脚本可访问');
+    inc(htmlText, '/snake-art.js', '首页加载五行元素美术引擎');
+    const artRes = await fetch(base + '/snake-art.js');
+    eq(artRes.status, 200, 'snake-art.js 可访问');
+    const artText = await artRes.text();
+    inc(artText, 'paintMetal', '美术引擎含金元素造型绘制');
+    inc(artText, 'paintWood', '美术引擎含木元素造型绘制');
+    inc(artText, 'paintWater', '美术引擎含水元素造型绘制');
+    inc(artText, 'paintFire', '美术引擎含火元素造型绘制');
+    inc(artText, 'paintEarth', '美术引擎含土元素造型绘制');
+    inc(artText, 'headMetal', '美术引擎含金元素刃首绘制');
+    inc(artText, 'drawTile', '美术引擎提供待检验预览缩略图入口');
+    const reqJsText = await (await fetch(base + '/requests.js')).text();
+    inc(reqJsText, 'SnakeArt.drawTile', '待检验预览复用元素造型引擎');
+    const artPath = globalThis.SnakeArt._buildPath([{ x: 0, y: 0 }, { x: 10, y: 0 }, { x: 10, y: 10 }]);
+    ok(artPath.length > 6 && artPath[0].t === 0 && Math.abs(artPath[artPath.length - 1].t - 1) < 1e-9, '五行美术引擎路径插值：首尾参数 0→1');
+    ok(artPath.some((p) => p.x > 0 && p.x < 10 && p.y > 0 && p.y < 10), '路径在拐角处平滑过渡（非直角硬折）');
+    const artSample = globalThis.SnakeArt._sampleAt(artPath, artPath[artPath.length - 1].len / 2);
+    ok(artSample && typeof artSample.tx === 'number' && Math.abs(Math.hypot(artSample.tx, artSample.ty) - 1) < 1e-6, '路径采样切向量为单位向量');
 
     const unknown = await http.getJson('/api/not-exist');
     eq(unknown.status, 404, '未知 API 返回 404');
@@ -1066,6 +1085,10 @@ async function testServer() {
     eq(snakeCat.skins.length, 5, '目录返回 5 套五行贪吃蛇皮肤');
     eq(snakeCat.skins.map((s) => s.id).join(','), 'jin,mu,shui,huo,tu', '皮肤顺序为金木水火土');
     ok(snakeCat.skins.every((s) => s.id && s.name && s.snakes.length === 2 && s.food.length === 3 && s.trail && s.trail.length === 2 && s.element), '每套皮肤含双蛇配色、食物渐变、拖尾与元素标识');
+    ok(snakeCat.skins.every((s) => s.epithet && s.core && s.shade && s.accent && Array.isArray(s.bg) && s.bg.length === 2), '每套皮肤含元素名号 epithet、亮色 core、暗色 shade、强调色 accent 与专属背景 bg');
+    eq(snakeCat.skins.map((s) => s.element).join(','), 'metal,wood,water,fire,earth', '五行元素标识依次为金木水火土');
+    eq(snakeCat.skins.map((s) => s.epithet).join(','), '鎏金刃甲,青藤叶灵,沧澜水灵,赤焰炎灵,磐岩晶兽', '五套皮肤各有元素造型名号');
+    ok(snakeCat.skins.every((s) => s.bg[0] !== '#0b1424' && s.bg[0] !== s.bg[1]), '每套元素拥有专属场景底色');
     const snakeSkinField = snakeCat.fields.find((f) => f.key === 'skin');
     eq(snakeSkinField.options.length, 6, '创作区皮肤下拉含随机五行 + 5 套元素皮肤');
     eq(snakeSkinField.options[0].id, 'random', '皮肤下拉第一项为随机五行');

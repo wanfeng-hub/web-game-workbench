@@ -115,95 +115,21 @@
     ctx.closePath();
   }
 
-  // 单个五行皮肤缩略图：与房间内绘制同一套语言（拖尾 + 外发光 + 流光彗星）
+  // 单个五行皮肤缩略图：复用 SnakeArt 元素造型引擎（刃甲 / 藤叶 / 水带 / 焰带 / 磐岩 + 拖尾 + 流光）
   function drawPreviewTile(ctx, x, y, w, h, skin, now) {
+    if (window.SnakeArt && window.SnakeArt.drawTile) {
+      window.SnakeArt.drawTile(ctx, x, y, w, h, skin, now, { radius: 0 });
+      return;
+    }
     var bg = ctx.createLinearGradient(x, y, x + w, y + h);
     bg.addColorStop(0, '#0b1424');
     bg.addColorStop(1, '#17304f');
     ctx.fillStyle = bg;
     ctx.fillRect(x, y, w, h);
-
-    var aura = ctx.createRadialGradient(x + w / 2, y + h * 0.55, 4, x + w / 2, y + h * 0.55, h * 0.85);
-    aura.addColorStop(0, skin.aura || colorAlpha(skin.glow || '#ffffff', 0.14));
-    aura.addColorStop(1, 'rgba(0,0,0,0)');
-    ctx.fillStyle = aura;
-    ctx.fillRect(x, y, w, h);
-
-    ctx.strokeStyle = 'rgba(255,255,255,0.05)';
-    ctx.lineWidth = 1;
-    for (var gx = x + 18; gx < x + w; gx += 18) {
-      ctx.beginPath(); ctx.moveTo(gx, y); ctx.lineTo(gx, y + h); ctx.stroke();
-    }
-    for (var gy = y + 18; gy < y + h; gy += 18) {
-      ctx.beginPath(); ctx.moveTo(x, gy); ctx.lineTo(x + w, gy); ctx.stroke();
-    }
-
-    var pts = [[0.16, 0.58], [0.27, 0.58], [0.38, 0.58], [0.49, 0.58], [0.49, 0.42], [0.6, 0.42], [0.71, 0.42]];
-    var cell = Math.min(w, h) * 0.125;
-    var progress = (now / 5200) % 1; // 蛇缓慢向前游动，让拖尾活起来
-    var shift = Math.sin(progress * Math.PI * 2) * 0.025;
-    function P(p) { return { x: x + (p[0] + shift) * w, y: y + (p[1] + Math.abs(shift) * 0.3) * h }; }
-
-    var colors = skin.snakes || ['#ffd166', '#e2e8f0'];
-    var trail = skin.trail || colors;
-    var color = colors[0], trailColor = trail[0] || color;
-
-    // 拖尾
-    var tail = P(pts[pts.length - 1]), prev = P(pts[pts.length - 2]);
-    var dx = tail.x - prev.x, dy = tail.y - prev.y;
-    var len = Math.sqrt(dx * dx + dy * dy) || 1;
-    var ux = dx / len, uy = dy / len;
-    var phase = (now / 460) % 1;
-    for (var g = 0; g < 7; g++) {
-      var f = (g + phase) / 7;
-      var rad = cell * (0.72 - f * 0.45);
-      var dist = f * cell * 1.8;
-      var tx = tail.x + ux * dist, ty = tail.y + uy * dist;
-      var gr = ctx.createRadialGradient(tx, ty, 0, tx, ty, rad);
-      gr.addColorStop(0, colorAlpha(trailColor, (1 - f) * 0.55));
-      gr.addColorStop(1, colorAlpha(trailColor, 0));
-      ctx.fillStyle = gr;
-      ctx.beginPath(); ctx.arc(tx, ty, rad, 0, Math.PI * 2); ctx.fill();
-    }
-
-    // 蛇身
-    var n = pts.length;
-    for (var k = n - 1; k >= 0; k--) {
-      var p = P(pts[k]);
-      var flow = 0.5 + 0.5 * Math.sin((now / 820 - k * 0.42) * Math.PI * 2);
-      var c2 = k === 0 ? color : mixColor(color, trailColor, (k / (n - 1)) * 0.38);
-      var s = cell * (k === 0 ? 0.94 : 0.84);
-      ctx.save();
-      ctx.shadowColor = skin.glow || color;
-      ctx.shadowBlur = k === 0 ? 16 : 8 + 8 * flow;
-      ctx.fillStyle = k === 0 ? (skin.head || '#ffffff') : mixColor(c2, '#ffffff', 0.1 + 0.4 * flow);
-      rr(ctx, p.x - s / 2, p.y - s / 2, s, s, s * 0.3);
-      ctx.fill();
-      if (k === 0) {
-        ctx.fillStyle = color;
-        rr(ctx, p.x - s / 2 + 2, p.y - s / 2 + 2, s - 4, s - 4, s * 0.24);
-        ctx.fill();
-      }
-      ctx.restore();
-    }
-
-    // 流光彗星
-    var fp = ((now / 1400) % 1) * (n - 1);
-    var i0 = Math.floor(fp), i1 = Math.min(n - 1, i0 + 1), fr = fp - i0;
-    var q0 = P(pts[i0]), q1 = P(pts[i1]);
-    var ox = q0.x + (q1.x - q0.x) * fr, oy = q0.y + (q1.y - q0.y) * fr;
-    var orb = ctx.createRadialGradient(ox, oy, 0, ox, oy, cell * 0.62);
-    orb.addColorStop(0, 'rgba(255,255,255,0.95)');
-    orb.addColorStop(0.35, colorAlpha(skin.glow || '#ffffff', 0.6));
-    orb.addColorStop(1, colorAlpha(skin.glow || '#ffffff', 0));
-    ctx.fillStyle = orb;
-    ctx.beginPath(); ctx.arc(ox, oy, cell * 0.62, 0, Math.PI * 2); ctx.fill();
-
-    // 名称
-    ctx.fillStyle = 'rgba(255,255,255,0.94)';
-    ctx.font = 'bold 15px system-ui, -apple-system, "Microsoft YaHei", sans-serif';
+    ctx.fillStyle = 'rgba(255,255,255,0.9)';
+    ctx.font = 'bold 14px system-ui, sans-serif';
     ctx.textAlign = 'center';
-    ctx.fillText(skin.name || skin.id, x + w / 2, y + h - 14);
+    ctx.fillText(skin.name || skin.id || '', x + w / 2, y + h - 14);
   }
 
   function drawPreviewCanvas(canvas, skins, now) {
@@ -274,7 +200,7 @@
       cv.setAttribute('aria-label', '五行皮肤预览');
       preview.appendChild(cv);
       panel.appendChild(preview);
-      panel.appendChild(el('div', 'req-preview-hint', '金 / 木 / 水 / 火 / 土 五套皮肤，含拖尾残影、外发光与流光彗星；进入贪吃蛇房间同样可见，房间内「蛇皮肤」下拉可逐个切换体验。'));
+      panel.appendChild(el('div', 'req-preview-hint', '金 / 木 / 水 / 火 / 土 五套元素造型皮肤（金·刃甲兽、木·藤叶灵、水·水带灵、火·焰冠灵、土·磐岩晶兽），蛇身不再是方块，含拖尾残影、外发光与沿身流光；进贪吃蛇房间可见同样效果，房间内「蛇皮肤」下拉可逐个切换体验。'));
       previews.push({ canvas: cv, skins: snakeSkins });
       drawPreviewCanvas(cv, snakeSkins, Date.now());
       ensurePreviewLoop();

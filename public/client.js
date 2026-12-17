@@ -68,9 +68,10 @@
   var SNAKE_SKIN_ALIASES = { classic: 'jin', neon: 'mu', lava: 'huo', ocean: 'shui', mono: 'tu' };
   var FALLBACK_SKINS = [
     {
-      id: 'jin', element: 'metal', name: '金 · 鎏金', snakes: ['#ffd166', '#e2e8f0'], head: '#fffbea',
-      food: ['#fff7d6', '#fbbf24', '#b45309'], glow: '#ffd166', grid: 'rgba(255,209,102,0.07)',
-      trail: ['#ffe08a', '#dbe7f5'], aura: 'rgba(255,209,102,0.16)',
+      id: 'jin', element: 'metal', epithet: '鎏金刃甲', name: '金 · 鎏金', snakes: ['#ffd75e', '#e8eef7'], head: '#fffbe8',
+      food: ['#fffbe0', '#fbbf24', '#92400e'], glow: '#ffcf4d', grid: 'rgba(255,215,94,0.08)',
+      trail: ['#ffe9a6', '#cbd5e1'], aura: 'rgba(255,207,77,0.20)',
+      core: '#fffbe8', shade: '#7a4d00', accent: '#ffffff', bg: ['#0d1018', '#2b2415'],
     },
   ];
 
@@ -940,7 +941,19 @@
     ctx.clearRect(0, 0, cssW, cssH);
 
     if (eng.kind === 'snake') {
-      drawSnake(ctx, cssW, cssH, eng, pal);
+      if (window.SnakeArt && window.SnakeArt.drawScene) {
+        lastMetrics = window.SnakeArt.drawScene(ctx, 0, 0, cssW, cssH, {
+          cols: eng.cols,
+          rows: eng.rows,
+          pad: 8,
+          skin: activeSnakeSkin(eng),
+          snakes: eng.snakes || [],
+          food: eng.food,
+          now: Date.now(),
+        });
+      } else {
+        drawSnakeLegacy(ctx, cssW, cssH, eng, pal);
+      }
       return;
     }
 
@@ -1167,7 +1180,8 @@
     ctx.restore();
   }
 
-  function drawSnake(ctx, cssW, cssH, eng, pal) {
+  // 兜底：仅当 /snake-art.js 未加载时使用的旧版方块绘制
+  function drawSnakeLegacy(ctx, cssW, cssH, eng, pal) {
     var skin = activeSnakeSkin(eng);
     var cols = eng.cols, rows = eng.rows;
     var pad = 8;

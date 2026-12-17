@@ -40,9 +40,9 @@
 验收命令：
 
 ```sh
-npm test                 # 端到端自测（1439 断言）
+npm test                 # 端到端自测（1588 断言）
 npm start &              # 本地服务
-node test/browser-e2e.js # 可选：真无头浏览器 CDP 验收（114 断言、控制台零报错、1440/390 无横向溢出）
+node test/browser-e2e.js # 可选：真无头浏览器 CDP 验收（169 断言、控制台零报错、1440/390 无横向溢出）
 ```
 
 ---
@@ -98,7 +98,7 @@ module.exports = {
 
 - 选卡：`localStorage.wb_game` 记忆选中游戏；游戏卡片渲染 `name / 徽章 / 简介 / 当前规则摘要`。
 - 创作区底层逻辑：`#logicGameTabs`（游戏页签）+ `#logicFields`（按 `fields` schema 动态生成）+ `#logicPresets`（预设按钮）+ `#logicSummary`（`describe` 结果）；`select` 变更即 `POST /api/studio/logic {game, [key]: value}`。
-- 棋盘：按 `room.game.kind` 在 `drawBoard` 分发 `drawGrid` / `drawSnake`。`grid` 点击画布落子（交叉点取整；格子布局取 floor；`gravity` 只传 `{ x }`）；`snake` 用方向键/WASD/屏幕方向键 `#snakePad` 发 `{ dir }`。
+- 棋盘：按 `room.game.kind` 在 `drawBoard` 分发 `drawGrid` / `drawSnake`。`grid` 点击画布落子（交叉点取整；格子布局取 floor；`gravity` 只传 `{ x }`）；`snake` 用方向键/WASD/屏幕方向键 `#snakePad` 发 `{ dir }`。贪吃蛇画面由 `public/snake-art.js`（`window.SnakeArt.drawScene`）绘制：蛇身按路径 + 元素造型（金=锭甲刃片、木=藤蔓叶片、水=流动水带、火=焰带火舌、土=咬合磐岩），并统一叠加拖尾残影与流光彗星；`/snake-art.js` 在 `client.js` / `requests.js` 之前加载。新增/调整元素皮肤只需改 `server/games/snake.js` 的 `SKINS` 调色板与 `snake-art.js` 对应元素绘制函数，待检验预览 `SnakeArt.drawTile` 自动同步。
 - 动效：按 `moveCount` 增量触发落子特效与 `move` 音效；蛇按 `eatSeq` 增量触发吃果特效与 `eat` 音效；`winner` 首次出现触发胜利/失败特效与音效。
 - 监控：`GET /api/ops` 带 `games:[{id,name,family,rooms}]`、活跃房间（游戏名 · 玩家 · 规则摘要 · 手数）、`chain.{source,runtime,live}` 三段链路；前端每 3s 轮询并支持 `/api/admin/*` 调节。
 
@@ -213,6 +213,11 @@ push 到 GitHub main
 本轮已落地改进（1.4.0）：
 - 「客户端只有联机大厅的内容，工作台才能更改游戏内容」→ 访客默认只渲染联机大厅（创作区 / 链路监控 / 创作区导航均通过 `body:not(.admin-mode)` 隐藏）；管理员访问 `/?admin=1` 输入 `UPDATE_TOKEN`，经 `POST /api/admin/login` 校验通过后写入 `localStorage.wb_admin` 并给 `<body>` 加 `admin-mode`；顶栏「退出管理」清除令牌回到纯大厅；同时 `POST /api/studio/generate|apply|reset|logic`、`/api/ops` 与 `/api/admin/*` 全部校验 `x-update-token`，访客绕过页面直接请求返回 401（`GET /api/studio`、`GET /api/lobby` 保持公开只读）。
 - 「进入某个游戏类型房间后，联机大厅显示在线人数，方便确定加入哪个游戏」→ `RoomManager.lobbySummary()` + `GET /api/lobby` + Socket 事件 `lobby-stats`（新连接即发、建房/加入/开局/结算/离开/掉线/重连/解散等节点实时推送，由 `_notifyLobby()` 触发）；前端每张玩法卡显示「在线 N 人 · 可加入 M 间」，大厅新增「在线房间 · 等待加入」列表显示房号 / 房主昵称 / 规则摘要，点「加入房间」即可入座，未填昵称会提示先填。
+
+本轮已落地改进（1.7.0）：
+- 「皮肤没有元素设计感、蛇身不必是朴素方块，重新设计」→ 新增 `public/snake-art.js`（`window.SnakeArt` 五行元素美术引擎 2.0），把蛇当路径绘制：平滑圆角路径 + 各元素专属造型——金·鎏金（鎏金刃甲：叠压锭甲片、刃脊亮芯、后掠刃翼头盔、扫光星芒、尾刃）、木·青森（青藤叶灵：藤蔓脊、交替摆动叶片、花苞、飘飞花瓣、叶苞首、卷须尾）、水·沧澜（沧澜水灵：横向起伏水带、深水层、双道高光波光、泡沫气泡、水滴首、尾部飞溅）、火·赤焰（赤焰炎灵：四层焰带、逆卷双层火舌、焰冠首、余烬火星）、土·磐岩（磐岩晶兽：岩脉底衬、交错咬合的 7 边形巨岩块、裂纹与呼吸矿脉金纹、晶石碎片、巨岩符文首、浮尘碎石）；统一叠加拖尾残影 + 沿身流光彗星，食物与场景底色/四角符纹亦按元素设计。
+- `server/games/snake.js` 每套皮肤新增造型调色板 `epithet / core / shade / accent / bg`（保留原有字段兼容）；`public/client.js` 的 `drawBoard` 对 `snake` 改调 `SnakeArt.drawScene`，旧方块绘制降级为 `/snake-art.js` 缺失时的兜底；`public/requests.js` 待检验卡片改调 `SnakeArt.drawTile` 并排展示五套元素造型动画缩略图（含名号）；`public/index.html` 在 `studio.js / requests.js / client.js` 之前加载 `/snake-art.js`。
+- `test/simulate.js` 新增皮肤调色板字段断言、`snake-art.js` 静态资源与五元素绘制函数断言、路径插值几何单测；`test/browser-e2e.js` 新增贪吃蛇房间真实对局：双人转向保持对局、画布亮色像素、五套皮肤像素指纹互不相同、木/火元素色像素阈值、房间内逐套切换与本地覆盖清除、`SnakeArt 2.0` 加载，并输出 `desktop-snake-huo.png` 截图。
 
 本轮已落地改进（1.6.0）：
 - 「这条命令是否正在执行？如果没有，实现这种命令解决的路径搭建」→ 需求状态机增加 `review`（待检验），新增 `POST /api/studio/requests/confirm` / `reopen`（`adminGuard`）；创建 WorkBuddy 定时自动化（`FREQ=HOURLY;INTERVAL=1`，工作目录本项目）每小时自动 `requests.sh list` 拉取 `pending` 需求 → 实现 → 测试 → 提交 → `publish.sh` → `requests.sh review` 回填待检验，管理端实时收到；页面提交提示与文案同步；`scripts/requests.sh` 新增 `review` / `confirm`，`reopen` 支持退回原因并在 `list` 与待办指令中展示 `feedback`。

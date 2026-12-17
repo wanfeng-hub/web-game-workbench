@@ -422,7 +422,7 @@ class CDP {
     await sleep(600);
 
     step('桌面 1440 初始页面检查（管理模式）');
-    ok((await evaluate(`document.getElementById('versionBadge').textContent`)).indexOf('v1.6.1') === 0, '顶栏显示版本 v1.6.1');
+    ok((await evaluate(`document.getElementById('versionBadge').textContent`)).indexOf('v1.7.0') === 0, '顶栏显示版本 v1.7.0');
     inc(await evaluate(`document.getElementById('connText').textContent`), '已连接', 'Socket 连接状态显示已连接');
     ok((await evaluate(`document.getElementById('lobbyHome').classList.contains('hidden')`)) === false, '默认展示大厅');
     ok((await evaluate(`document.getElementById('roomView').classList.contains('hidden')`)) === true, '默认隐藏房间视图');
@@ -568,6 +568,75 @@ class CDP {
     await waitFor(async () => (await evaluate(`document.getElementById('lobbyHome').classList.contains('hidden')`)) === false, 3000, '离开房间回到大厅');
     await emitB('leave', {});
     ok((await evaluate(`window.localStorage.getItem('wb_room')`)) === null, '离开后清除本地房间记忆');
+
+    /* ----------------------------- 贪吃蛇房间：五行元素造型皮肤 ----------------------------- */
+    step('贪吃蛇房间：元素造型蛇身渲染与房间内五套皮肤切换');
+    ok((await evaluate(`typeof window.SnakeArt === 'object' && window.SnakeArt.version === '2.0'`)) === true, '五行元素美术引擎已加载（SnakeArt 2.0）');
+    // 穿墙 + 慢速，保证对局不会中途撞墙结束，便于逐套皮肤检查
+    const snakeCfgRes = await fetch(base + '/api/studio/logic', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-update-token': 'e2e-admin-token' },
+      body: JSON.stringify({ game: 'snake', size: 19, speedMs: 260, wrap: 1, skin: 'random' }),
+    });
+    eqChecked(snakeCfgRes.status, 200, '切到贪吃蛇穿墙慢速配置用于皮肤验收');
+    await evaluate(`document.getElementById('sec-lobby').scrollIntoView()`);
+    await evaluate(`document.querySelector('#gameCards .game-card[data-game="snake"]').click()`);
+    await waitFor(async () => (await evaluate(`document.getElementById('currentRule').textContent`)).indexOf('贪吃蛇') >= 0, 3000, '切到贪吃蛇玩法卡');
+    await evaluate(`document.getElementById('createRoomBtn').click()`);
+    await waitFor(async () => (await evaluate(`document.getElementById('roomView').classList.contains('hidden')`)) === false && (await evaluate(`document.getElementById('roomGameTag').textContent`)).indexOf('贪吃蛇') >= 0, 5000, '创建贪吃蛇房间');
+    const snakeCode = (await evaluate(`document.getElementById('roomCode').textContent`)).trim();
+    ok(/^[A-Z0-9]{6}$/.test(snakeCode) && snakeCode !== code, '贪吃蛇房间号生成：' + snakeCode);
+    ok((await evaluate(`document.getElementById('snakeSkinRow').classList.contains('hidden')`)) === false, '进入蛇房后显示「蛇皮肤」下拉');
+    eqChecked(await evaluate(`document.querySelectorAll('#snakeSkinSelect option').length`), 6, '房间内皮肤下拉为跟随默认 + 5 套五行');
+    const joinSnakeB = await emitB('join-room', { code: snakeCode, name: '节点乙', token: 'browser-b-snake-' + Date.now() });
+    ok(joinSnakeB.ok && joinSnakeB.seat === 2, '第二客户端加入贪吃蛇房');
+    await waitFor(async () => (await evaluate(`document.querySelectorAll('#playersList .player-slot:not(.empty)').length`)) === 2, 4000, '蛇房显示两名玩家');
+    await evaluate(`document.getElementById('readyBtn').click()`);
+    await waitFor(async () => (await evaluate(`document.getElementById('readyBtn').textContent`)).indexOf('取消准备') >= 0, 3000, '蛇房准备按钮切换');
+    const readySnakeB = await emitB('ready', { ready: true });
+    ok(readySnakeB.ok, '第二客户端在蛇房准备成功');
+    await waitFor(async () => (await evaluate(`document.getElementById('roomStatusTag').textContent`)).indexOf('对局中') >= 0, 4000, '蛇房双方准备后进入对局中');
+    await waitFor(() => nodeB.latestRoom && nodeB.latestRoom.engine && nodeB.latestRoom.engine.moveCount >= 1, 3000, '蛇房服务端 tick 开始推进');
+    await evaluate(`document.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowUp', bubbles: true }))`);
+    const snakeTurnB = await emitB('move', { move: { dir: 'up' } });
+    ok(snakeTurnB.ok, '第二客户端贪吃蛇转向 up 成功');
+    await waitFor(() => nodeB.latestRoom.engine.snakes[0].dirName === 'up' && nodeB.latestRoom.engine.snakes[1].dirName === 'up', 3000, '双蛇转向同步（避开迎头相撞，保持对局进行）');
+    await waitFor(() => nodeB.latestRoom && nodeB.latestRoom.engine && nodeB.latestRoom.engine.moveCount >= 3, 4000, '蛇房服务端 tick 推进至少 3 步');
+    ok((await evaluate(`document.getElementById('resultOverlay').classList.contains('hidden')`)) === true, '转向后贪吃蛇对局仍在进行（未弹出结算）');
+    ok(nodeB.latestRoom.engine.kind === 'snake' && nodeB.latestRoom.engine.skin, '蛇房快照带实际渲染皮肤 id');
+    await sleep(350);
+    const snakePainted = await evaluate(`(() => { const c = document.getElementById('board'); const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data; let lit = 0; for (let i = 0; i < d.length; i += 40) if (d[i] + d[i + 1] + d[i + 2] > 120) lit++; return lit; })()`);
+    ok(snakePainted > 400, '贪吃蛇棋盘画布已实际绘制元素造型（亮色像素 ' + snakePainted + '）');
+    // 在页面里计算画布像素指纹：五套皮肤必须画出明显不同的画面
+    await evaluate(`window.__snakeHash = function () { const c = document.getElementById('board'); const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data; let h = 5381; for (let i = 0; i < d.length; i += 53) h = ((h * 33) ^ d[i]) >>> 0; return h; }; window.__snakeGreen = function () { const c = document.getElementById('board'); const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data; let n = 0; for (let i = 0; i < d.length; i += 16) if (d[i + 1] > d[i] + 30 && d[i + 1] > d[i + 2] + 20) n++; return n; }; window.__snakeFlame = function () { const c = document.getElementById('board'); const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data; let n = 0; for (let i = 0; i < d.length; i += 16) if (d[i] > 220 && d[i + 1] > 110 && d[i + 1] < 215 && d[i + 2] < 130) n++; return n; };`);
+    const skinHashes = {};
+    for (const sid of ['jin', 'mu', 'shui', 'huo', 'tu']) {
+      await evaluate(`(() => { const s = document.getElementById('snakeSkinSelect'); s.value = '${sid}'; s.dispatchEvent(new Event('change', { bubbles: true })); })()`);
+      await sleep(420);
+      skinHashes[sid] = await evaluate(`window.__snakeHash()`);
+      ok((await evaluate(`window.localStorage.getItem('wb_snake_skin')`)) === sid, '房间内切换皮肤本地记住：' + sid);
+      if (sid === 'mu') ok((await evaluate(`window.__snakeGreen()`)) > 60, '木 · 青森画面含成片青绿藤叶像素');
+      if (sid === 'huo') ok((await evaluate(`window.__snakeFlame()`)) > 40, '火 · 赤焰画面含成片橙黄火焰像素');
+      if (sid === 'huo') {
+        await evaluate(`document.getElementById('boardWrap').scrollIntoView({ block: 'center' })`);
+        await sleep(260);
+        const shotSnake = await screenshot('desktop-snake-huo.png', false);
+        step('贪吃蛇火 · 赤焰房间截图：' + shotSnake);
+      }
+    }
+    eqChecked(new Set(Object.values(skinHashes)).size, 5, '五套五行皮肤画面互不相同（像素指纹）：' + JSON.stringify(skinHashes));
+    ok((await evaluate(`(() => { const s = document.getElementById('snakeSkinSelect'); s.value = ''; s.dispatchEvent(new Event('change', { bubbles: true })); return window.localStorage.getItem('wb_snake_skin'); })()`)) === null, '切回「跟随工作台默认」后清除本地皮肤覆盖');
+    inc(await evaluate(`document.getElementById('snakeSkinSelect').options[0].textContent`), '跟随工作台默认', '房间皮肤下拉首项显示跟随工作台默认');
+    await evaluate(`document.getElementById('leaveRoomBtn').click()`);
+    await waitFor(async () => (await evaluate(`document.getElementById('lobbyHome').classList.contains('hidden')`)) === false, 3000, '离开贪吃蛇房间回到大厅');
+    await emitB('leave', {});
+    await evaluate(`document.querySelector('#gameCards .game-card[data-game="gomoku"]').click()`);
+    await waitFor(async () => (await evaluate(`document.getElementById('currentRule').textContent`)).indexOf('五子棋') >= 0, 3000, '切回五子棋玩法卡');
+    await fetch(base + '/api/studio/logic', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-update-token': 'e2e-admin-token' },
+      body: JSON.stringify({ game: 'snake', size: 19, speedMs: 150, wrap: 0, skin: 'random' }),
+    });
 
     // 创作区：美术 / 配乐 / 音效 / 特效
     step('创作区：美术资源生成→采用');
