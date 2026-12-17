@@ -334,6 +334,7 @@ function startServer(options = {}) {
   // 父进程（PID 1）常驻不退出。这样 K8s 不会重建容器，可写层里的 data/（创作区配置、
   // 自由迭代需求）在自动更新后依然保留；若子进程异常退出，父进程随之退出交给容器重启兜底。
   // 自检：发布一次仅改到 server/ 的提交，确认重启后 requests.json / studio.json 仍在。
+  // 2026-12-17 线上已验证：热交接后需求（待检验）与 studio.json 标记均保留。
   function restartInPlace() {
     if (handingOff || !infoRef) {
       process.exit(0);
